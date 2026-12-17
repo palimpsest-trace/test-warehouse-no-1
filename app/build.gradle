@@ -1,0 +1,25 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.example.vaultm0'
+    compileSdk 33
+
+    defaultConfig {
+        applicationId "com.example.vaultm0"
+        minSdk 26
+        targetSdk 33
+        versionCode 1
+        versionName "0.1-m0"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    implementation 'androidx.documentfile:documentfile:1.0.1'
+}
