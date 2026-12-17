@@ -4,10 +4,12 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.ViewGroup;
@@ -20,6 +22,7 @@ import androidx.documentfile.provider.DocumentFile;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
@@ -29,6 +32,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_SAF = 2001;
     private static final int REQ_BASIC_STORAGE = 2002;
+    private static final int REQ_PICK_FILE = 2003;
 
     private static final String PREF_SAF = "saf_uri";
     private static final String TEST_TEXT = "M0 公共目录测试文件\n";
@@ -71,6 +75,10 @@ public class MainActivity extends Activity {
         putTest.setText("放入测试文件");
         putTest.setOnClickListener(v -> putTestFile());
 
+        Button pickFile = new Button(this);
+        pickFile.setText("选择一个文件并复制进来");
+        pickFile.setOnClickListener(v -> pickFile());
+
         Button rebuild = new Button(this);
         rebuild.setText("按公共目录重建索引");
         rebuild.setOnClickListener(v -> rebuildIndex());
@@ -90,6 +98,7 @@ public class MainActivity extends Activity {
         root.addView(allFiles);
         root.addView(chooseSaf);
         root.addView(putTest);
+        root.addView(pickFile);
         root.addView(rebuild);
         root.addView(statusView);
         root.addView(
@@ -176,6 +185,19 @@ public class MainActivity extends Activity {
         startActivityForResult(i, REQ_SAF);
     }
 
+    private void pickFile() {
+        if ("NONE".equals(currentMode())) {
+            statusView.setText("失败：当前没有可用根。先允许所有文件访问，或改用选择文件夹。");
+            return;
+        }
+
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(i, REQ_PICK_FILE);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -200,6 +222,16 @@ public class MainActivity extends Activity {
             }
 
             refreshUi();
+            return;
+        }
+
+        if (requestCode == REQ_PICK_FILE && resultCode == RESULT_OK && data != null) {
+            Uri uri = data.getData();
+            if (uri == null) {
+                statusView.setText("失败：没有拿到文件 URI。");
+                return;
+            }
+            copySelectedFile(uri);
         }
     }
 
@@ -313,6 +345,292 @@ public class MainActivity extends Activity {
                     "失败：写入 " + test.getUri() + "：" + e.getMessage()
             );
         }
+    }
+
+    private void copySelectedFile(Uri sourceUri) {
+        String mode = currentMode();
+
+        if ("NONE".equals(mode)) {
+            statusView.setText("失败：当前没有可用根，不能复制。");
+            return;
+        }
+
+        String displayName = queryDisplayName(sourceUri);
+        if (TextUtils.isEmpty(displayName)) {
+            displayName = "selected-file";
+        }
+
+        if ("PUBLIC".equals(mode)) {
+            copyToPublic(sourceUri, displayName);
+        } else {
+            copyToSaf(sourceUri, displayName);
+        }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        Cursor c = null;
+        try {
+            c = getContentResolver().query(
+                    uri,
+                    new String[]{OpenableColumns.DISPLAY_NAME},
+                    null,
+                    null,
+                    null
+            );
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String n = c.getString(idx);
+                    if (!TextUtils.isEmpty(n)) {
+                        return n;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) {
+                c.close();
+            }
+        }
+
+        String last = uri.getLastPathSegment();
+        if (!TextUtils.isEmpty(last)) {
+            int slash = last.lastIndexOf('/');
+            if (slash >= 0) {
+                last = last.substring(slash + 1);
+            }
+            int colon = last.lastIndexOf(':');
+            if (colon >= 0) {
+                last = last.substring(colon + 1);
+            }
+            if (!TextUtils.isEmpty(last)) {
+                return last;
+            }
+        }
+
+        return "selected-file";
+    }
+
+    private String uniquePublicName(File dir, String original) {
+        if (!new File(dir, original).exists()) {
+            return original;
+        }
+
+        int dot = original.lastIndexOf('.');
+        String base = dot > 0 ? original.substring(0, dot) : original;
+        String ext = dot > 0 ? original.substring(dot) : "";
+
+        for (int n = 2; ; n++) {
+            String candidate = base + " (" + n + ")" + ext;
+            if (!new File(dir, candidate).exists()) {
+                return candidate;
+            }
+        }
+    }
+
+    private String uniqueSafName(DocumentFile inbox, String original) {
+        if (inbox.findFile(original) == null) {
+            return original;
+        }
+
+        int dot = original.lastIndexOf('.');
+        String base = dot > 0 ? original.substring(0, dot) : original;
+        String ext = dot > 0 ? original.substring(dot) : "";
+
+        for (int n = 2; ; n++) {
+            String candidate = base + " (" + n + ")" + ext;
+            if (inbox.findFile(candidate) == null) {
+                return candidate;
+            }
+        }
+    }
+
+    private void copyToPublic(Uri sourceUri, String originalName) {
+        File vault = publicVault();
+        File inbox = new File(vault, "inbox");
+
+        if (!inbox.exists() && !inbox.mkdirs()) {
+            statusView.setText(
+                    "失败：不能创建目录 " + inbox.getAbsolutePath()
+                            + "（权限被拒或空间不足）"
+            );
+            return;
+        }
+
+        String finalName = uniquePublicName(inbox, originalName);
+        File dest = new File(inbox, finalName);
+
+        InputStream in = null;
+        FileOutputStream out = null;
+        boolean ok = false;
+
+        try {
+            in = getContentResolver().openInputStream(sourceUri);
+            if (in == null) {
+                statusView.setText("失败：打不开来源文件（没有可读来源）。");
+                return;
+            }
+
+            out = new FileOutputStream(dest);
+            byte[] buf = new byte[8192];
+            int len;
+            while ((len = in.read(buf)) != -1) {
+                out.write(buf, 0, len);
+            }
+            out.flush();
+            ok = true;
+        } catch (Exception e) {
+            statusView.setText(
+                    "失败：复制到 " + dest.getAbsolutePath() + "：" + e.getMessage()
+            );
+        } finally {
+            try {
+                if (out != null) {
+                    out.close();
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                if (in != null) {
+                    in.close();
+                }
+            } catch (Exception ignored) {
+            }
+
+            if (!ok && dest.exists()) {
+                dest.delete();
+            }
+        }
+
+        if (!ok) {
+            return;
+        }
+
+        String rel = "inbox/" + dest.getName();
+        db.upsert(
+                "file:" + rel,
+                "file",
+                dest.getName(),
+                rel,
+                dest.length(),
+                dest.lastModified(),
+                null,
+                "ok"
+        );
+
+        statusView.setText("已复制：" + dest.getAbsolutePath());
+        refreshUi();
+    }
+
+    private void copyToSaf(Uri sourceUri, String originalName) {
+        String saf = prefs.getString(PREF_SAF, "");
+        if (TextUtils.isEmpty(saf)) {
+            statusView.setText("失败：没有 SAF 授权目录。");
+            return;
+        }
+
+        DocumentFile tree = DocumentFile.fromTreeUri(this, Uri.parse(saf));
+        if (tree == null || !tree.exists()) {
+            statusView.setText("失败：SAF 目录不存在或授权失效。");
+            return;
+        }
+
+        DocumentFile inbox = tree.findFile("inbox");
+        if (inbox == null || !inbox.isDirectory()) {
+            inbox = tree.createDirectory("inbox");
+        }
+        if (inbox == null) {
+            statusView.setText("失败：不能创建 inbox（权限被拒）。");
+            return;
+        }
+
+        String finalName = uniqueSafName(inbox, originalName);
+        String mime = getContentResolver().getType(sourceUri);
+        if (TextUtils.isEmpty(mime)) {
+            mime = "application/octet-stream";
+        }
+
+        DocumentFile dest = inbox.createFile(mime, finalName);
+        if (dest == null) {
+            statusView.setText(
+                    "失败：不能创建目标文件 " + finalName + "（权限被拒或空间不足）。"
+            );
+            return;
+        }
+
+        InputStream in = null;
+        OutputStream out = null;
+        boolean ok = false;
+
+        try {
+            in = getContentResolver().openInputStream(sourceUri);
+            if (in == null) {
+                statusView.setText("失败：打不开来源文件（没有可读来源）。");
+                return;
+            }
+
+            out = getContentResolver().openOutputStream(dest.getUri());
+            if (out == null) {
+                statusView.setText("失败：打不开目标输出流：" + dest.getUri());
+                return;
+            }
+
+            byte[] buf = new byte[8192];
+            int len;
+            while ((len = in.read(buf)) != -1) {
+                out.write(buf, 0, len);
+            }
+            out.flush();
+            ok = true;
+        } catch (Exception e) {
+            statusView.setText(
+                    "失败：复制到 " + dest.getUri() + "：" + e.getMessage()
+            );
+        } finally {
+            try {
+                if (out != null) {
+                    out.close();
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                if (in != null) {
+                    in.close();
+                }
+            } catch (Exception ignored) {
+            }
+
+            if (!ok) {
+                try {
+                    dest.delete();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        if (!ok) {
+            return;
+        }
+
+        String name = dest.getName();
+        if (TextUtils.isEmpty(name)) {
+            name = finalName;
+        }
+
+        String rel = "inbox/" + name;
+        db.upsert(
+                "file:" + rel,
+                "file",
+                name,
+                rel,
+                dest.length(),
+                dest.lastModified(),
+                null,
+                "ok"
+        );
+
+        statusView.setText("已复制：" + dest.getUri());
+        refreshUi();
     }
 
     private void rebuildIndex() {
