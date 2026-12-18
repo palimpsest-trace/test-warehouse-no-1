@@ -40,14 +40,12 @@ public class VaultDb extends SQLiteOpenHelper {
             if (!"ok".equals(status)) {
                 sb.append(" [").append(status).append("]");
             }
-            sb.append("
-");
+            sb.append("\n");
             sb.append(category == null ? "other" : category);
             if (!TextUtils.isEmpty(tags)) {
                 sb.append(" | ").append(tags);
             }
-            sb.append("
-").append(relPath);
+            sb.append("\n").append(relPath);
             return sb.toString();
         }
     }
@@ -436,9 +434,9 @@ public class VaultDb extends SQLiteOpenHelper {
 
         if (!TextUtils.isEmpty(query) && !query.trim().isEmpty()) {
             String like = "%" + escapeLike(query.trim()) + "%";
-            sql.append("AND (e.display_name LIKE ? ESCAPE '\' ");
-            sql.append("OR e.rel_path LIKE ? ESCAPE '\' ");
-            sql.append("OR e.tags LIKE ? ESCAPE '\') ");
+            sql.append("AND (e.display_name LIKE ? ESCAPE '\\' ");
+            sql.append("OR e.rel_path LIKE ? ESCAPE '\\' ");
+            sql.append("OR e.tags LIKE ? ESCAPE '\\') ");
             args.add(like);
             args.add(like);
             args.add(like);
@@ -485,7 +483,7 @@ public class VaultDb extends SQLiteOpenHelper {
 
     private String escapeLike(String s) {
         if (s == null) return "";
-        return s.replace("\", "\\").replace("%", "\%").replace("_", "\_");
+        return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     public List<String> getAllTags() {
@@ -550,12 +548,12 @@ public class VaultDb extends SQLiteOpenHelper {
 
     private String buildFtsQuery(String query) {
         if (TextUtils.isEmpty(query)) return null;
-        String[] terms = query.trim().split("\s+");
+        String[] terms = query.trim().split("\\s+");
         StringBuilder sb = new StringBuilder();
         for (String term : terms) {
             if (term.isEmpty()) continue;
             if (sb.length() > 0) sb.append(" AND ");
-            sb.append(""").append(term.replace(""", """")).append(""");
+            sb.append("\"").append(term.replace("\"", "\"\"")).append("\"");
         }
         return sb.length() > 0 ? sb.toString() : null;
     }
