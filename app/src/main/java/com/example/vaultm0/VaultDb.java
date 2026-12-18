@@ -56,32 +56,64 @@ public class VaultDb extends SQLiteOpenHelper {
 
     @Override
     public void onCreate(SQLiteDatabase db) {
-        // 只建普通表；FTS5 虚拟表在 ensureFtsChecked 里懒创建。
         db.execSQL(
-                "CREATE TABLE entries (" +
-                        "id TEXT PRIMARY KEY," +
-                        "type TEXT NOT NULL," +
-                        "display_name TEXT NOT NULL," +
-                        "rel_path TEXT NOT NULL UNIQUE," +
-                        "size INTEGER NOT NULL," +
-                        "mtime INTEGER NOT NULL," +
-                        "sha256 TEXT," +
-                        "status TEXT NOT NULL," +
-                        "category TEXT DEFAULT 'other'," +
-                        "tags TEXT DEFAULT ''," +
-                        "content_indexed INTEGER DEFAULT 0" +
-                        ")"
+                "CREATE TABLE entries ("
+                        + "id TEXT PRIMARY KEY,"
+                        + "type TEXT NOT NULL,"
+                        + "display_name TEXT NOT NULL,"
+                        + "rel_path TEXT NOT NULL UNIQUE,"
+                        + "size INTEGER NOT NULL,"
+                        + "mtime INTEGER NOT NULL,"
+                        + "sha256 TEXT,"
+                        + "status TEXT NOT NULL,"
+                        + "category TEXT DEFAULT 'other',"
+                        + "tags TEXT DEFAULT '',"
+                        + "content_indexed INTEGER DEFAULT 0"
+                        + ")"
         );
-        db.execSQL("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS meta ("
+                        + "key TEXT PRIMARY KEY, value TEXT)"
+        );
     }
 
     @Override
-    public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+    public void onUpgrade(
+            SQLiteDatabase db,
+            int oldVersion,
+            int newVersion
+    ) {
         if (oldVersion < 2) {
-            try { db.execSQL("ALTER TABLE entries ADD COLUMN category TEXT DEFAULT 'other'"); } catch (Exception ignored) {}
-            try { db.execSQL("ALTER TABLE entries ADD COLUMN tags TEXT DEFAULT ''"); } catch (Exception ignored) {}
-            try { db.execSQL("ALTER TABLE entries ADD COLUMN content_indexed INTEGER DEFAULT 0"); } catch (Exception ignored) {}
-            try { db.execSQL("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)"); } catch (Exception ignored) {}
+            try {
+                db.execSQL(
+                        "ALTER TABLE entries "
+                                + "ADD COLUMN category "
+                                + "TEXT DEFAULT 'other'"
+                );
+            } catch (Exception ignored) {
+            }
+            try {
+                db.execSQL(
+                        "ALTER TABLE entries "
+                                + "ADD COLUMN tags TEXT DEFAULT ''"
+                );
+            } catch (Exception ignored) {
+            }
+            try {
+                db.execSQL(
+                        "ALTER TABLE entries "
+                                + "ADD COLUMN content_indexed "
+                                + "INTEGER DEFAULT 0"
+                );
+            } catch (Exception ignored) {
+            }
+            try {
+                db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS meta ("
+                                + "key TEXT PRIMARY KEY, value TEXT)"
+                );
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -92,7 +124,9 @@ public class VaultDb extends SQLiteOpenHelper {
 
             boolean exists = false;
             Cursor c = db.rawQuery(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name='entries_fts'",
+                    "SELECT name FROM sqlite_master "
+                            + "WHERE type='table' "
+                            + "AND name='entries_fts'",
                     null
             );
             try {
@@ -104,14 +138,15 @@ public class VaultDb extends SQLiteOpenHelper {
             if (!exists) {
                 try {
                     db.execSQL(
-                            "CREATE VIRTUAL TABLE entries_fts USING fts5(" +
-                                    "entry_id UNINDEXED," +
-                                    "display_name," +
-                                    "rel_path," +
-                                    "tags," +
-                                    "content," +
-                                    "tokenize='unicode61'" +
-                                    ")"
+                            "CREATE VIRTUAL TABLE entries_fts "
+                                    + "USING fts5("
+                                    + "entry_id UNINDEXED,"
+                                    + "display_name,"
+                                    + "rel_path,"
+                                    + "tags,"
+                                    + "content,"
+                                    + "tokenize='unicode61'"
+                                    + ")"
                     );
                     ftsAvailable = true;
                     ftsError = "";
@@ -119,7 +154,8 @@ public class VaultDb extends SQLiteOpenHelper {
                     writeMeta(db, "fts_error", "");
                 } catch (Exception e) {
                     ftsAvailable = false;
-                    ftsError = e.getClass().getSimpleName() + ": " + e.getMessage();
+                    ftsError = e.getClass().getSimpleName()
+                            + ": " + e.getMessage();
                     writeMeta(db, "fts_available", "0");
                     writeMeta(db, "fts_error", ftsError);
                 }
@@ -133,13 +169,12 @@ public class VaultDb extends SQLiteOpenHelper {
             ftsChecked = true;
         } catch (Exception e) {
             ftsAvailable = false;
-            ftsError = "DB 检查失败：" + e.getClass().getSimpleName() + ": " + e.getMessage();
+            ftsError = "DB 检查失败："
+                    + e.getClass().getSimpleName()
+                    + ": " + e.getMessage();
         }
     }
 
-    /**
-     * FTS 运行期失败时调用：字段与 meta 同步更新，界面与建库失败共用一套状态。
-     */
     private synchronized void markFtsBroken(String error) {
         ftsAvailable = false;
         ftsError = error == null ? "" : error;
@@ -161,19 +196,31 @@ public class VaultDb extends SQLiteOpenHelper {
         return ftsError == null ? "" : ftsError;
     }
 
-    private void writeMeta(SQLiteDatabase db, String key, String value) {
+    private void writeMeta(
+            SQLiteDatabase db,
+            String key,
+            String value
+    ) {
         try {
             ContentValues cv = new ContentValues();
             cv.put("key", key);
             cv.put("value", value);
-            db.insertWithOnConflict("meta", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            db.insertWithOnConflict(
+                    "meta",
+                    null,
+                    cv,
+                    SQLiteDatabase.CONFLICT_REPLACE
+            );
         } catch (Exception ignored) {
         }
     }
 
     private String readMeta(SQLiteDatabase db, String key) {
         try {
-            Cursor c = db.rawQuery("SELECT value FROM meta WHERE key=?", new String[]{key});
+            Cursor c = db.rawQuery(
+                    "SELECT value FROM meta WHERE key=?",
+                    new String[]{key}
+            );
             try {
                 if (c.moveToFirst()) return c.getString(0);
             } finally {
@@ -207,7 +254,9 @@ public class VaultDb extends SQLiteOpenHelper {
                     new String[]{"tags"},
                     "id=?",
                     new String[]{id},
-                    null, null, null
+                    null,
+                    null,
+                    null
             );
             try {
                 if (c.moveToFirst()) {
@@ -233,14 +282,24 @@ public class VaultDb extends SQLiteOpenHelper {
         cv.put("tags", existingTags);
         cv.put("content_indexed", contentIndexed);
 
-        db.insertWithOnConflict("entries", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        db.insertWithOnConflict(
+                "entries",
+                null,
+                cv,
+                SQLiteDatabase.CONFLICT_REPLACE
+        );
 
         if (ftsAvailable) {
             try {
-                db.execSQL("DELETE FROM entries_fts WHERE entry_id = ?", new Object[]{id});
                 db.execSQL(
-                        "INSERT INTO entries_fts(entry_id, display_name, rel_path, tags, content) " +
-                                "VALUES(?, ?, ?, ?, ?)",
+                        "DELETE FROM entries_fts WHERE entry_id = ?",
+                        new Object[]{id}
+                );
+                db.execSQL(
+                        "INSERT INTO entries_fts("
+                                + "entry_id, display_name, "
+                                + "rel_path, tags, content) "
+                                + "VALUES(?, ?, ?, ?, ?)",
                         new Object[]{
                                 id,
                                 displayName == null ? "" : displayName,
@@ -250,7 +309,11 @@ public class VaultDb extends SQLiteOpenHelper {
                         }
                 );
             } catch (Exception e) {
-                markFtsBroken("FTS 更新失败：" + e.getClass().getSimpleName() + ": " + e.getMessage());
+                markFtsBroken(
+                        "FTS 更新失败："
+                                + e.getClass().getSimpleName()
+                                + ": " + e.getMessage()
+                );
             }
         }
     }
@@ -274,7 +337,9 @@ public class VaultDb extends SQLiteOpenHelper {
                         new String[]{"display_name", "rel_path"},
                         "id=?",
                         new String[]{id},
-                        null, null, null
+                        null,
+                        null,
+                        null
                 );
                 try {
                     if (c.moveToFirst()) {
@@ -286,7 +351,8 @@ public class VaultDb extends SQLiteOpenHelper {
                 }
 
                 Cursor fc = db.rawQuery(
-                        "SELECT content FROM entries_fts WHERE entry_id = ?",
+                        "SELECT content FROM entries_fts "
+                                + "WHERE entry_id = ?",
                         new String[]{id}
                 );
                 try {
@@ -298,10 +364,15 @@ public class VaultDb extends SQLiteOpenHelper {
                     fc.close();
                 }
 
-                db.execSQL("DELETE FROM entries_fts WHERE entry_id = ?", new Object[]{id});
                 db.execSQL(
-                        "INSERT INTO entries_fts(entry_id, display_name, rel_path, tags, content) " +
-                                "VALUES(?, ?, ?, ?, ?)",
+                        "DELETE FROM entries_fts WHERE entry_id = ?",
+                        new Object[]{id}
+                );
+                db.execSQL(
+                        "INSERT INTO entries_fts("
+                                + "entry_id, display_name, "
+                                + "rel_path, tags, content) "
+                                + "VALUES(?, ?, ?, ?, ?)",
                         new Object[]{
                                 id,
                                 displayName == null ? "" : displayName,
@@ -311,7 +382,11 @@ public class VaultDb extends SQLiteOpenHelper {
                         }
                 );
             } catch (Exception e) {
-                markFtsBroken("FTS 更新失败：" + e.getClass().getSimpleName() + ": " + e.getMessage());
+                markFtsBroken(
+                        "FTS 更新失败："
+                                + e.getClass().getSimpleName()
+                                + ": " + e.getMessage()
+                );
             }
         }
     }
@@ -325,7 +400,9 @@ public class VaultDb extends SQLiteOpenHelper {
                     new String[]{"rel_path"},
                     "type=?",
                     new String[]{"file"},
-                    null, null, null
+                    null,
+                    null,
+                    null
             );
             try {
                 while (c.moveToNext()) {
@@ -348,14 +425,11 @@ public class VaultDb extends SQLiteOpenHelper {
         }
     }
 
-    /**
-     * 搜索入口：
-     * 1) FTS 可用且 query 非空 → 独立 try 走 FTS 查询；
-     * 2) FTS 查询抛异常 → markFtsBroken() 同步字段和 meta，然后落到 LIKE；
-     * 3) LIKE 路径查 entries.display_name / rel_path / tags，query 空时只按分类/标签过滤；
-     * 4) LIKE 也失败才返回空列表（不假装 FTS 降级成功）。
-     */
-    public List<Entry> search(String query, String category, String tag) {
+    public List<Entry> search(
+            String query,
+            String category,
+            String tag
+    ) {
         ensureFtsChecked();
 
         if (ftsAvailable && !TextUtils.isEmpty(query)) {
@@ -364,10 +438,12 @@ public class VaultDb extends SQLiteOpenHelper {
                 if (r != null) {
                     return r;
                 }
-                // r == null：buildFtsQuery 返回 null（全空白），落到 LIKE
             } catch (Exception e) {
-                markFtsBroken("FTS 查询失败：" + e.getClass().getSimpleName() + ": " + e.getMessage());
-                // 不返回空列表，落到下面 LIKE 路径
+                markFtsBroken(
+                        "FTS 查询失败："
+                                + e.getClass().getSimpleName()
+                                + ": " + e.getMessage()
+                );
             }
         }
 
@@ -378,7 +454,11 @@ public class VaultDb extends SQLiteOpenHelper {
         }
     }
 
-    private List<Entry> searchWithFts(String query, String category, String tag) {
+    private List<Entry> searchWithFts(
+            String query,
+            String category,
+            String tag
+    ) {
         String ftsQuery = buildFtsQuery(query);
         if (ftsQuery == null) {
             return null;
@@ -388,10 +468,18 @@ public class VaultDb extends SQLiteOpenHelper {
         List<Entry> result = new ArrayList<>();
 
         StringBuilder sql = new StringBuilder();
-        sql.append("SELECT e.id, e.type, e.display_name, e.rel_path, e.size, e.mtime, ");
-        sql.append("e.sha256, e.status, e.category, e.tags, e.content_indexed ");
+        sql.append(
+                "SELECT e.id, e.type, e.display_name, "
+                        + "e.rel_path, e.size, e.mtime, "
+                        + "e.sha256, e.status, e.category, "
+                        + "e.tags, e.content_indexed "
+        );
         sql.append("FROM entries e ");
-        sql.append("INNER JOIN (SELECT entry_id FROM entries_fts WHERE entries_fts MATCH ?) f ");
+        sql.append(
+                "INNER JOIN ("
+                        + "SELECT entry_id FROM entries_fts "
+                        + "WHERE entries_fts MATCH ?) f "
+        );
         sql.append("ON e.id = f.entry_id ");
         sql.append("WHERE 1=1 ");
 
@@ -409,7 +497,10 @@ public class VaultDb extends SQLiteOpenHelper {
 
         sql.append("ORDER BY e.rel_path");
 
-        Cursor c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
+        Cursor c = db.rawQuery(
+                sql.toString(),
+                args.toArray(new String[0])
+        );
         try {
             while (c.moveToNext()) {
                 result.add(readEntry(c));
@@ -421,22 +512,37 @@ public class VaultDb extends SQLiteOpenHelper {
         return result;
     }
 
-    private List<Entry> searchWithLike(String query, String category, String tag) {
+    private List<Entry> searchWithLike(
+            String query,
+            String category,
+            String tag
+    ) {
         SQLiteDatabase db = getReadableDatabase();
         List<Entry> result = new ArrayList<>();
 
         StringBuilder sql = new StringBuilder();
-        sql.append("SELECT e.id, e.type, e.display_name, e.rel_path, e.size, e.mtime, ");
-        sql.append("e.sha256, e.status, e.category, e.tags, e.content_indexed ");
+        sql.append(
+                "SELECT e.id, e.type, e.display_name, "
+                        + "e.rel_path, e.size, e.mtime, "
+                        + "e.sha256, e.status, e.category, "
+                        + "e.tags, e.content_indexed "
+        );
         sql.append("FROM entries e WHERE 1=1 ");
 
         List<String> args = new ArrayList<>();
 
-        if (!TextUtils.isEmpty(query) && !query.trim().isEmpty()) {
+        if (!TextUtils.isEmpty(query)
+                && !query.trim().isEmpty()) {
             String like = "%" + escapeLike(query.trim()) + "%";
-            sql.append("AND (e.display_name LIKE ? ESCAPE '\\' ");
-            sql.append("OR e.rel_path LIKE ? ESCAPE '\\' ");
-            sql.append("OR e.tags LIKE ? ESCAPE '\\') ");
+            sql.append(
+                    "AND (e.display_name LIKE ? ESCAPE '\\' "
+            );
+            sql.append(
+                    "OR e.rel_path LIKE ? ESCAPE '\\' "
+            );
+            sql.append(
+                    "OR e.tags LIKE ? ESCAPE '\\') "
+            );
             args.add(like);
             args.add(like);
             args.add(like);
@@ -453,7 +559,10 @@ public class VaultDb extends SQLiteOpenHelper {
 
         sql.append("ORDER BY e.rel_path");
 
-        Cursor c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
+        Cursor c = db.rawQuery(
+                sql.toString(),
+                args.toArray(new String[0])
+        );
         try {
             while (c.moveToNext()) {
                 result.add(readEntry(c));
@@ -483,7 +592,9 @@ public class VaultDb extends SQLiteOpenHelper {
 
     private String escapeLike(String s) {
         if (s == null) return "";
-        return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        return s.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
     }
 
     public List<String> getAllTags() {
@@ -494,7 +605,10 @@ public class VaultDb extends SQLiteOpenHelper {
                     "entries",
                     new String[]{"tags"},
                     "tags IS NOT NULL AND tags != ''",
-                    null, null, null, null
+                    null,
+                    null,
+                    null,
+                    null
             );
             try {
                 while (c.moveToNext()) {
@@ -502,7 +616,8 @@ public class VaultDb extends SQLiteOpenHelper {
                     if (tags == null) continue;
                     for (String t : tags.split(",")) {
                         String trimmed = t.trim();
-                        if (!trimmed.isEmpty() && !all.contains(trimmed)) {
+                        if (!trimmed.isEmpty()
+                                && !all.contains(trimmed)) {
                             all.add(trimmed);
                         }
                     }
@@ -517,10 +632,15 @@ public class VaultDb extends SQLiteOpenHelper {
 
     public int[] countStats() {
         ensureFtsChecked();
-        int total = 0, ok = 0, notOk = 0, notIndexed = 0;
+        int total = 0;
+        int ok = 0;
+        int notOk = 0;
+        int notIndexed = 0;
         try {
             Cursor c = getReadableDatabase().rawQuery(
-                    "SELECT status, content_indexed, COUNT(*) FROM entries GROUP BY status, content_indexed",
+                    "SELECT status, content_indexed, COUNT(*) "
+                            + "FROM entries "
+                            + "GROUP BY status, content_indexed",
                     null
             );
             try {
@@ -553,14 +673,19 @@ public class VaultDb extends SQLiteOpenHelper {
         for (String term : terms) {
             if (term.isEmpty()) continue;
             if (sb.length() > 0) sb.append(" AND ");
-            sb.append("\"").append(term.replace("\"", "\"\"")).append("\"");
+            sb.append("\"")
+                    .append(term.replace("\"", "\"\""))
+                    .append("\"");
         }
         return sb.length() > 0 ? sb.toString() : null;
     }
 
     public static String statusReason(String status) {
         if ("missing".equals(status)) return "（文件已不在）";
-        if ("unreadable".equals(status)) return "（权限被拒或无法读取）";
+        if ("unreadable".equals(status)) {
+            return "（权限被拒或无法读取）";
+        }
         return "";
     }
 }
+// CHECKSUM: 583-18124
