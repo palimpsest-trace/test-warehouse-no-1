@@ -48,8 +48,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_FILE = 2003;
 
     private static final String PREF_SAF = "saf_uri";
-    private static final String TEST_TEXT = "M0 公共目录测试文件
-";
+    private static final String TEST_TEXT = "M0 公共目录测试文件\n";
 
     private TextView rootView;
     private TextView honestyView;
@@ -67,8 +66,14 @@ public class MainActivity extends Activity {
     private static final String[] CATEGORY_VALUES = {
             "all", "image", "video", "audio", "document", "other"
     };
+
     private static final String[] CATEGORY_LABELS = {
-            "分类：全部", "分类：图片", "分类：视频", "分类：音频", "分类：文档", "分类：其它"
+            "分类：全部",
+            "分类：图片",
+            "分类：视频",
+            "分类：音频",
+            "分类：文档",
+            "分类：其它"
     };
 
     private String currentCategory = "all";
@@ -86,9 +91,10 @@ public class MainActivity extends Activity {
         try {
             db.ensureFtsChecked();
         } catch (Exception e) {
-            statusView.setText(
-                    "FTS 检查失败：" + e.getClass().getSimpleName() + ": " + e.getMessage()
-            );
+            String msg = "FTS 检查失败：";
+            msg += e.getClass().getSimpleName();
+            msg += ": " + e.getMessage();
+            statusView.setText(msg);
         }
 
         initListeners();
@@ -133,7 +139,9 @@ public class MainActivity extends Activity {
                 android.R.layout.simple_spinner_item,
                 CATEGORY_LABELS
         );
-        catAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        catAdapter.setDropDownViewResource(
+                android.R.layout.simple_spinner_dropdown_item
+        );
         categorySpinner.setAdapter(catAdapter);
 
         tagSpinner = new Spinner(this);
@@ -142,7 +150,9 @@ public class MainActivity extends Activity {
                 android.R.layout.simple_spinner_item,
                 new ArrayList<>()
         );
-        tagAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        tagAdapter.setDropDownViewResource(
+                android.R.layout.simple_spinner_dropdown_item
+        );
         tagSpinner.setAdapter(tagAdapter);
 
         honestyView = new TextView(this);
@@ -154,7 +164,10 @@ public class MainActivity extends Activity {
         statusView.setPadding(0, 8, 0, 8);
 
         listView = new ListView(this);
-        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+        adapter = new ArrayAdapter<>(
+                this,
+                android.R.layout.simple_list_item_1
+        );
         listView.setAdapter(adapter);
 
         ScrollView bottomScroll = new ScrollView(this);
@@ -171,57 +184,91 @@ public class MainActivity extends Activity {
         root.addView(tagSpinner);
         root.addView(honestyView);
         root.addView(statusView);
-        root.addView(
-                bottomScroll,
+
+        LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         0,
                         1
-                )
-        );
+                );
+        root.addView(bottomScroll, lp);
 
         setContentView(root);
     }
 
     private void initListeners() {
         searchInput.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override
+            public void beforeTextChanged(
+                    CharSequence s,
+                    int start,
+                    int count,
+                    int after
+            ) {
+            }
+
+            @Override
+            public void onTextChanged(
+                    CharSequence s,
+                    int start,
+                    int before,
+                    int count
+            ) {
+            }
+
             @Override
             public void afterTextChanged(Editable s) {
-                // 搜索可能触发 FTS 降级，所以同时刷新 honesty 与列表
                 safeRefreshListAndHonesty();
             }
         });
 
-        categorySpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, android.view.View view, int position, long id) {
-                currentCategory = CATEGORY_VALUES[position];
-                safeRefreshListAndHonesty();
-            }
+        categorySpinner.setOnItemSelectedListener(
+                new AdapterView.OnItemSelectedListener() {
+                    @Override
+                    public void onItemSelected(
+                            AdapterView<?> parent,
+                            android.view.View view,
+                            int position,
+                            long id
+                    ) {
+                        currentCategory = CATEGORY_VALUES[position];
+                        safeRefreshListAndHonesty();
+                    }
 
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
-        });
-
-        tagSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, android.view.View view, int position, long id) {
-                String label = position < tagAdapter.getCount() ? tagAdapter.getItem(position) : null;
-                if (label == null || "标签：全部".equals(label)) {
-                    currentTag = "all";
-                } else {
-                    currentTag = label.startsWith("标签：") ? label.substring(3) : label;
+                    @Override
+                    public void onNothingSelected(AdapterView<?> parent) {
+                    }
                 }
-                safeRefreshListAndHonesty();
-            }
+        );
 
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
-        });
+        tagSpinner.setOnItemSelectedListener(
+                new AdapterView.OnItemSelectedListener() {
+                    @Override
+                    public void onItemSelected(
+                            AdapterView<?> parent,
+                            android.view.View view,
+                            int position,
+                            long id
+                    ) {
+                        String label = null;
+                        if (position < tagAdapter.getCount()) {
+                            label = tagAdapter.getItem(position);
+                        }
+                        if (label == null || "标签：全部".equals(label)) {
+                            currentTag = "all";
+                        } else if (label.startsWith("标签：")) {
+                            currentTag = label.substring(3);
+                        } else {
+                            currentTag = label;
+                        }
+                        safeRefreshListAndHonesty();
+                    }
+
+                    @Override
+                    public void onNothingSelected(AdapterView<?> parent) {
+                    }
+                }
+        );
 
         listView.setOnItemClickListener((parent, view, position, id) -> {
             VaultDb.Entry entry = adapter.getItem(position);
@@ -257,9 +304,10 @@ public class MainActivity extends Activity {
             refreshTagsSpinner();
         } catch (Exception e) {
             if (statusView != null) {
-                statusView.setText(
-                        "刷新标签失败：" + e.getClass().getSimpleName() + ": " + e.getMessage()
-                );
+                String msg = "刷新标签失败：";
+                msg += e.getClass().getSimpleName();
+                msg += ": " + e.getMessage();
+                statusView.setText(msg);
             }
         }
     }
@@ -269,9 +317,10 @@ public class MainActivity extends Activity {
             refreshUi();
         } catch (Exception e) {
             if (statusView != null) {
-                statusView.setText(
-                        "刷新界面失败：" + e.getClass().getSimpleName() + ": " + e.getMessage()
-                );
+                String msg = "刷新界面失败：";
+                msg += e.getClass().getSimpleName();
+                msg += ": " + e.getMessage();
+                statusView.setText(msg);
             }
         }
     }
@@ -281,9 +330,10 @@ public class MainActivity extends Activity {
             refreshList();
         } catch (Exception e) {
             if (statusView != null) {
-                statusView.setText(
-                        "搜索失败：" + e.getClass().getSimpleName() + ": " + e.getMessage()
-                );
+                String msg = "搜索失败：";
+                msg += e.getClass().getSimpleName();
+                msg += ": " + e.getMessage();
+                statusView.setText(msg);
             }
         }
         try {
@@ -296,14 +346,17 @@ public class MainActivity extends Activity {
         String mode = currentMode();
 
         if ("PUBLIC".equals(mode)) {
-            rootView.setText("当前根：所有文件访问
-" + publicVault().getAbsolutePath());
+            String msg = "当前根：所有文件访问\n";
+            msg += publicVault().getAbsolutePath();
+            rootView.setText(msg);
         } else if ("SAF".equals(mode)) {
-            rootView.setText("当前根：SAF 降级
-" + prefs.getString(PREF_SAF, ""));
+            String msg = "当前根：SAF 降级\n";
+            msg += prefs.getString(PREF_SAF, "");
+            rootView.setText(msg);
         } else {
-            rootView.setText("当前根：未授权
-请允许所有文件访问，或改用选择文件夹。");
+            String msg = "当前根：未授权\n";
+            msg += "请允许所有文件访问，或改用选择文件夹。";
+            rootView.setText(msg);
         }
 
         refreshHonesty();
@@ -325,10 +378,10 @@ public class MainActivity extends Activity {
         int notIndexed = stats[3];
 
         StringBuilder sb = new StringBuilder();
-        sb.append("条目总数：").append(total)
-                .append(" | 可搜索(ok)：").append(ok)
-                .append(" | 未索引(无全文)：").append(notIndexed)
-                .append(" | 失效(missing/unreadable)：").append(notOk);
+        sb.append("条目总数：").append(total);
+        sb.append(" | 可搜索(ok)：").append(ok);
+        sb.append(" | 未索引(无全文)：").append(notIndexed);
+        sb.append(" | 失效(missing/unreadable)：").append(notOk);
 
         boolean ftsAvail;
         String ftsErr;
@@ -341,16 +394,16 @@ public class MainActivity extends Activity {
         }
 
         if (!ftsAvail) {
-            sb.append("
-注意：FTS5 不可用，已降级为 LIKE 搜索（仅文件名/路径/标签）。");
+            sb.append("\n注意：FTS5 不可用，");
+            sb.append("已降级为 LIKE 搜索（仅文件名/路径/标签）。");
             if (!TextUtils.isEmpty(ftsErr)) {
                 sb.append("原因：").append(ftsErr);
             }
         }
 
         if (!"PUBLIC".equals(currentMode())) {
-            sb.append("
-注意：当前不是所有文件访问模式，仅扫描 SAF 授权根，其它位置未扫描。");
+            sb.append("\n注意：当前不是所有文件访问模式，");
+            sb.append("仅扫描 SAF 授权根，其它位置未扫描。");
         }
 
         honestyView.setText(sb.toString());
@@ -358,7 +411,8 @@ public class MainActivity extends Activity {
 
     private void refreshList() {
         String query = searchInput.getText().toString();
-        List<VaultDb.Entry> list = db.search(query, currentCategory, currentTag);
+        List<VaultDb.Entry> list =
+                db.search(query, currentCategory, currentTag);
         adapter.clear();
         adapter.addAll(list);
         adapter.notifyDataSetChanged();
@@ -383,20 +437,27 @@ public class MainActivity extends Activity {
 
     private void requestAllFilesAccess() {
         if (Build.VERSION.SDK_INT >= 30) {
+            String act =
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION;
             Intent i = new Intent(
-                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    act,
                     Uri.parse("package:" + getPackageName())
             );
             try {
                 startActivity(i);
             } catch (Exception e) {
-                Intent fallback = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
-                startActivity(fallback);
+                String fallback =
+                        Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION;
+                startActivity(new Intent(fallback));
             }
-            statusView.setText("请在系统设置中允许本应用访问所有文件，然后返回本应用。");
+            String msg = "请在系统设置中允许本应用访问所有文件，";
+            msg += "然后返回本应用。";
+            statusView.setText(msg);
         } else {
             requestPermissions(
-                    new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                    new String[]{
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    },
                     REQ_BASIC_STORAGE
             );
         }
@@ -414,7 +475,9 @@ public class MainActivity extends Activity {
 
     private void pickFile() {
         if ("NONE".equals(currentMode())) {
-            statusView.setText("失败：当前没有可用根。先允许所有文件访问，或改用选择文件夹。");
+            String msg = "失败：当前没有可用根。";
+            msg += "先允许所有文件访问，或改用选择文件夹。";
+            statusView.setText(msg);
             return;
         }
 
@@ -426,10 +489,16 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    protected void onActivityResult(
+            int requestCode,
+            int resultCode,
+            Intent data
+    ) {
         super.onActivityResult(requestCode, resultCode, data);
 
-        if (requestCode == REQ_SAF && resultCode == RESULT_OK && data != null) {
+        if (requestCode == REQ_SAF
+                && resultCode == RESULT_OK
+                && data != null) {
             Uri uri = data.getData();
             if (uri == null) {
                 statusView.setText("失败：没有拿到 SAF 目录 URI。");
@@ -444,13 +513,17 @@ public class MainActivity extends Activity {
                 prefs.edit().putString(PREF_SAF, uri.toString()).apply();
                 statusView.setText("已保存 SAF 授权目录。");
             } catch (Exception e) {
-                statusView.setText("失败：保存 SAF 授权失败：" + e.getMessage());
+                statusView.setText(
+                        "失败：保存 SAF 授权失败：" + e.getMessage()
+                );
             }
             safeRefreshUi();
             return;
         }
 
-        if (requestCode == REQ_PICK_FILE && resultCode == RESULT_OK && data != null) {
+        if (requestCode == REQ_PICK_FILE
+                && resultCode == RESULT_OK
+                && data != null) {
             Uri uri = data.getData();
             if (uri == null) {
                 statusView.setText("失败：没有拿到文件 URI。");
@@ -459,9 +532,10 @@ public class MainActivity extends Activity {
             try {
                 copySelectedFile(uri);
             } catch (Exception e) {
-                statusView.setText(
-                        "失败：复制文件：" + e.getClass().getSimpleName() + ": " + e.getMessage()
-                );
+                String msg = "失败：复制文件：";
+                msg += e.getClass().getSimpleName();
+                msg += ": " + e.getMessage();
+                statusView.setText(msg);
             }
         }
     }
@@ -474,9 +548,15 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(
-            int requestCode, String[] permissions, int[] grantResults
+            int requestCode,
+            String[] permissions,
+            int[] grantResults
     ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        super.onRequestPermissionsResult(
+                requestCode,
+                permissions,
+                grantResults
+        );
         safeRefreshUi();
     }
 
@@ -487,7 +567,9 @@ public class MainActivity extends Activity {
         } else if ("SAF".equals(mode)) {
             putTestSaf();
         } else {
-            statusView.setText("失败：无权限。先允许所有文件访问，或改用选择文件夹。");
+            String msg = "失败：无权限。";
+            msg += "先允许所有文件访问，或改用选择文件夹。";
+            statusView.setText(msg);
         }
     }
 
@@ -496,10 +578,10 @@ public class MainActivity extends Activity {
         File inbox = new File(vault, "inbox");
 
         if (!inbox.exists() && !inbox.mkdirs()) {
-            statusView.setText(
-                    "失败：不能创建目录 " + inbox.getAbsolutePath()
-                            + "（权限被拒或空间不足）"
-            );
+            String msg = "失败：不能创建目录 ";
+            msg += inbox.getAbsolutePath();
+            msg += "（权限被拒或空间不足）";
+            statusView.setText(msg);
             return;
         }
 
@@ -517,9 +599,10 @@ public class MainActivity extends Activity {
             statusView.setText("已写入：" + test.getAbsolutePath());
             rebuildIndex();
         } catch (Exception e) {
-            statusView.setText(
-                    "失败：写入 " + test.getAbsolutePath() + "：" + e.getMessage()
-            );
+            String msg = "失败：写入 ";
+            msg += test.getAbsolutePath();
+            msg += "：" + e.getMessage();
+            statusView.setText(msg);
         }
     }
 
@@ -530,7 +613,10 @@ public class MainActivity extends Activity {
             return;
         }
 
-        DocumentFile tree = DocumentFile.fromTreeUri(this, Uri.parse(saf));
+        DocumentFile tree = DocumentFile.fromTreeUri(
+                this,
+                Uri.parse(saf)
+        );
         if (tree == null || !tree.exists()) {
             statusView.setText("失败：SAF 目录不存在或授权失效。");
             return;
@@ -559,7 +645,8 @@ public class MainActivity extends Activity {
         }
 
         try {
-            OutputStream out = getContentResolver().openOutputStream(test.getUri());
+            OutputStream out = getContentResolver()
+                    .openOutputStream(test.getUri());
             if (out == null) {
                 statusView.setText("失败：打不开输出流：" + test.getUri());
                 return;
@@ -569,9 +656,9 @@ public class MainActivity extends Activity {
             statusView.setText("已写入：" + test.getUri());
             rebuildIndex();
         } catch (Exception e) {
-            statusView.setText(
-                    "失败：写入 " + test.getUri() + "：" + e.getMessage()
-            );
+            String msg = "失败：写入 " + test.getUri();
+            msg += "：" + e.getMessage();
+            statusView.setText(msg);
         }
     }
 
@@ -600,10 +687,14 @@ public class MainActivity extends Activity {
             c = getContentResolver().query(
                     uri,
                     new String[]{OpenableColumns.DISPLAY_NAME},
-                    null, null, null
+                    null,
+                    null,
+                    null
             );
             if (c != null && c.moveToFirst()) {
-                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                int idx = c.getColumnIndex(
+                        OpenableColumns.DISPLAY_NAME
+                );
                 if (idx >= 0) {
                     String n = c.getString(idx);
                     if (!TextUtils.isEmpty(n)) return n;
@@ -656,10 +747,10 @@ public class MainActivity extends Activity {
         File inbox = new File(vault, "inbox");
 
         if (!inbox.exists() && !inbox.mkdirs()) {
-            statusView.setText(
-                    "失败：不能创建目录 " + inbox.getAbsolutePath()
-                            + "（权限被拒或空间不足）"
-            );
+            String msg = "失败：不能创建目录 ";
+            msg += inbox.getAbsolutePath();
+            msg += "（权限被拒或空间不足）";
+            statusView.setText(msg);
             return;
         }
 
@@ -673,22 +764,33 @@ public class MainActivity extends Activity {
         try {
             in = getContentResolver().openInputStream(sourceUri);
             if (in == null) {
-                statusView.setText("失败：打不开来源文件（没有可读来源）。");
+                statusView.setText(
+                        "失败：打不开来源文件（没有可读来源）。"
+                );
                 return;
             }
             out = new FileOutputStream(dest);
             byte[] buf = new byte[8192];
             int len;
-            while ((len = in.read(buf)) != -1) out.write(buf, 0, len);
+            while ((len = in.read(buf)) != -1) {
+                out.write(buf, 0, len);
+            }
             out.flush();
             ok = true;
         } catch (Exception e) {
-            statusView.setText(
-                    "失败：复制到 " + dest.getAbsolutePath() + "：" + e.getMessage()
-            );
+            String msg = "失败：复制到 ";
+            msg += dest.getAbsolutePath();
+            msg += "：" + e.getMessage();
+            statusView.setText(msg);
         } finally {
-            try { if (out != null) out.close(); } catch (Exception ignored) {}
-            try { if (in != null) in.close(); } catch (Exception ignored) {}
+            try {
+                if (out != null) out.close();
+            } catch (Exception ignored) {
+            }
+            try {
+                if (in != null) in.close();
+            } catch (Exception ignored) {
+            }
             if (!ok && dest.exists()) dest.delete();
         }
 
@@ -714,9 +816,10 @@ public class MainActivity extends Activity {
                     content
             );
         } catch (Exception e) {
-            statusView.setText(
-                    "已复制到 " + dest.getAbsolutePath() + "，但入库失败：" + e.getMessage()
-            );
+            String msg = "已复制到 ";
+            msg += dest.getAbsolutePath();
+            msg += "，但入库失败：" + e.getMessage();
+            statusView.setText(msg);
             safeRefreshUi();
             return;
         }
@@ -732,7 +835,10 @@ public class MainActivity extends Activity {
             return;
         }
 
-        DocumentFile tree = DocumentFile.fromTreeUri(this, Uri.parse(saf));
+        DocumentFile tree = DocumentFile.fromTreeUri(
+                this,
+                Uri.parse(saf)
+        );
         if (tree == null || !tree.exists()) {
             statusView.setText("失败：SAF 目录不存在或授权失效。");
             return;
@@ -749,13 +855,16 @@ public class MainActivity extends Activity {
 
         String finalName = uniqueSafName(inbox, originalName);
         String mime = getContentResolver().getType(sourceUri);
-        if (TextUtils.isEmpty(mime)) mime = "application/octet-stream";
+        if (TextUtils.isEmpty(mime)) {
+            mime = "application/octet-stream";
+        }
 
         DocumentFile dest = inbox.createFile(mime, finalName);
         if (dest == null) {
-            statusView.setText(
-                    "失败：不能创建目标文件 " + finalName + "（权限被拒或空间不足）。"
-            );
+            String msg = "失败：不能创建目标文件 ";
+            msg += finalName;
+            msg += "（权限被拒或空间不足）。";
+            statusView.setText(msg);
             return;
         }
 
@@ -766,27 +875,45 @@ public class MainActivity extends Activity {
         try {
             in = getContentResolver().openInputStream(sourceUri);
             if (in == null) {
-                statusView.setText("失败：打不开来源文件（没有可读来源）。");
+                statusView.setText(
+                        "失败：打不开来源文件（没有可读来源）。"
+                );
                 return;
             }
-            out = getContentResolver().openOutputStream(dest.getUri());
+            out = getContentResolver()
+                    .openOutputStream(dest.getUri());
             if (out == null) {
-                statusView.setText("失败：打不开目标输出流：" + dest.getUri());
+                statusView.setText(
+                        "失败：打不开目标输出流：" + dest.getUri()
+                );
                 return;
             }
             byte[] buf = new byte[8192];
             int len;
-            while ((len = in.read(buf)) != -1) out.write(buf, 0, len);
+            while ((len = in.read(buf)) != -1) {
+                out.write(buf, 0, len);
+            }
             out.flush();
             ok = true;
         } catch (Exception e) {
-            statusView.setText(
-                    "失败：复制到 " + dest.getUri() + "：" + e.getMessage()
-            );
+            String msg = "失败：复制到 " + dest.getUri();
+            msg += "：" + e.getMessage();
+            statusView.setText(msg);
         } finally {
-            try { if (out != null) out.close(); } catch (Exception ignored) {}
-            try { if (in != null) in.close(); } catch (Exception ignored) {}
-            if (!ok) { try { dest.delete(); } catch (Exception ignored) {} }
+            try {
+                if (out != null) out.close();
+            } catch (Exception ignored) {
+            }
+            try {
+                if (in != null) in.close();
+            } catch (Exception ignored) {
+            }
+            if (!ok) {
+                try {
+                    dest.delete();
+                } catch (Exception ignored) {
+                }
+            }
         }
 
         if (!ok) return;
@@ -814,9 +941,9 @@ public class MainActivity extends Activity {
                     content
             );
         } catch (Exception e) {
-            statusView.setText(
-                    "已复制到 " + dest.getUri() + "，但入库失败：" + e.getMessage()
-            );
+            String msg = "已复制到 " + dest.getUri();
+            msg += "，但入库失败：" + e.getMessage();
+            statusView.setText(msg);
             safeRefreshUi();
             return;
         }
@@ -838,25 +965,33 @@ public class MainActivity extends Activity {
             if ("PUBLIC".equals(mode)) {
                 File vault = publicVault();
                 if (!vault.exists() && !vault.mkdirs()) {
-                    statusView.setText(
-                            "失败：不能创建 " + vault.getAbsolutePath()
-                                    + "（权限被拒或空间不足）"
-                    );
+                    String msg = "失败：不能创建 ";
+                    msg += vault.getAbsolutePath();
+                    msg += "（权限被拒或空间不足）";
+                    statusView.setText(msg);
                     return;
                 }
                 scanPublic(vault, vault, seen);
             } else {
                 String saf = prefs.getString(PREF_SAF, "");
-                DocumentFile tree = DocumentFile.fromTreeUri(this, Uri.parse(saf));
+                DocumentFile tree = DocumentFile.fromTreeUri(
+                        this,
+                        Uri.parse(saf)
+                );
                 if (tree == null || !tree.exists()) {
-                    statusView.setText("失败：SAF 目录不存在或授权失效。");
+                    statusView.setText(
+                            "失败：SAF 目录不存在或授权失效。"
+                    );
                     return;
                 }
                 scanSaf(tree, "", seen);
             }
 
             db.markMissingExcept(seen);
-            statusView.setText("重建完成：扫描到 " + seen.size() + " 个文件。");
+            String msg = "重建完成：扫描到 ";
+            msg += seen.size();
+            msg += " 个文件。";
+            statusView.setText(msg);
             safeRefreshTagsSpinner();
             safeRefreshUi();
         } catch (Exception e) {
@@ -877,8 +1012,11 @@ public class MainActivity extends Activity {
 
                 String status = child.canRead() ? "ok" : "unreadable";
                 String category = computeCategory(child.getName());
-                String content = "ok".equals(status) ? readTextFromFile(child) : "";
-                int contentIndexed = TextUtils.isEmpty(content) ? 0 : 1;
+                String content = "ok".equals(status)
+                        ? readTextFromFile(child)
+                        : "";
+                int contentIndexed =
+                        TextUtils.isEmpty(content) ? 0 : 1;
 
                 try {
                     db.upsertMeta(
@@ -905,20 +1043,28 @@ public class MainActivity extends Activity {
         String filePath = file.getAbsolutePath();
         if (filePath.startsWith(rootPath)) {
             String rel = filePath.substring(rootPath.length());
-            if (rel.startsWith(File.separator)) rel = rel.substring(1);
+            if (rel.startsWith(File.separator)) {
+                rel = rel.substring(1);
+            }
             return rel.replace(File.separatorChar, '/');
         }
         return file.getName();
     }
 
-    private void scanSaf(DocumentFile dir, String prefix, Set<String> seen) {
+    private void scanSaf(
+            DocumentFile dir,
+            String prefix,
+            Set<String> seen
+    ) {
         DocumentFile[] children = dir.listFiles();
         if (children == null) return;
 
         for (DocumentFile child : children) {
             String name = child.getName();
             if (name == null) name = "(无文件名)";
-            String rel = TextUtils.isEmpty(prefix) ? name : prefix + "/" + name;
+            String rel = TextUtils.isEmpty(prefix)
+                    ? name
+                    : prefix + "/" + name;
 
             if (child.isDirectory()) {
                 scanSaf(child, rel, seen);
@@ -930,7 +1076,8 @@ public class MainActivity extends Activity {
                 String content = "ok".equals(status)
                         ? readTextFromUri(child.getUri(), name)
                         : "";
-                int contentIndexed = TextUtils.isEmpty(content) ? 0 : 1;
+                int contentIndexed =
+                        TextUtils.isEmpty(content) ? 0 : 1;
 
                 try {
                     db.upsertMeta(
@@ -955,10 +1102,18 @@ public class MainActivity extends Activity {
     private boolean isTextFileName(String name) {
         if (name == null) return false;
         String lower = name.toLowerCase();
-        return lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".csv")
-                || lower.endsWith(".json") || lower.endsWith(".xml") || lower.endsWith(".log")
-                || lower.endsWith(".ini") || lower.endsWith(".yaml") || lower.endsWith(".yml")
-                || lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".rtf");
+        return lower.endsWith(".txt")
+                || lower.endsWith(".md")
+                || lower.endsWith(".csv")
+                || lower.endsWith(".json")
+                || lower.endsWith(".xml")
+                || lower.endsWith(".log")
+                || lower.endsWith(".ini")
+                || lower.endsWith(".yaml")
+                || lower.endsWith(".yml")
+                || lower.endsWith(".html")
+                || lower.endsWith(".htm")
+                || lower.endsWith(".rtf");
     }
 
     private String readTextFromFile(File file) {
@@ -969,7 +1124,12 @@ public class MainActivity extends Activity {
             byte[] buf = new byte[maxRead];
             int read = in.read(buf);
             if (read <= 0) return "";
-            return new String(buf, 0, read, StandardCharsets.UTF_8);
+            return new String(
+                    buf,
+                    0,
+                    read,
+                    StandardCharsets.UTF_8
+            );
         } catch (Exception e) {
             return "";
         }
@@ -977,12 +1137,18 @@ public class MainActivity extends Activity {
 
     private String readTextFromUri(Uri uri, String name) {
         if (!isTextFileName(name)) return "";
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
+        try (InputStream in =
+                     getContentResolver().openInputStream(uri)) {
             if (in == null) return "";
             byte[] buf = new byte[65536];
             int read = in.read(buf);
             if (read <= 0) return "";
-            return new String(buf, 0, read, StandardCharsets.UTF_8);
+            return new String(
+                    buf,
+                    0,
+                    read,
+                    StandardCharsets.UTF_8
+            );
         } catch (Exception e) {
             return "";
         }
@@ -994,17 +1160,46 @@ public class MainActivity extends Activity {
         int dot = lower.lastIndexOf('.');
         String ext = dot > 0 ? lower.substring(dot + 1) : "";
         switch (ext) {
-            case "jpg": case "jpeg": case "png": case "gif": case "bmp":
-            case "webp": case "heic": case "heif":
+            case "jpg":
+            case "jpeg":
+            case "png":
+            case "gif":
+            case "bmp":
+            case "webp":
+            case "heic":
+            case "heif":
                 return "image";
-            case "mp4": case "mov": case "avi": case "mkv": case "webm":            case "3gp": case "m4v":
+            case "mp4":
+            case "mov":
+            case "avi":
+            case "mkv":
+            case "webm":
+            case "3gp":
+            case "m4v":
                 return "video";
-            case "mp3": case "wav": case "flac": case "m4a": case "ogg":
-            case "aac": case "wma":
+            case "mp3":
+            case "wav":
+            case "flac":
+            case "m4a":
+            case "ogg":
+            case "aac":
+            case "wma":
                 return "audio";
-            case "pdf": case "doc": case "docx": case "xls": case "xlsx":
-            case "ppt": case "pptx": case "txt": case "md": case "csv":
-            case "json": case "xml": case "html": case "htm": case "rtf":
+            case "pdf":
+            case "doc":
+            case "docx":
+            case "xls":
+            case "xlsx":
+            case "ppt":
+            case "pptx":
+            case "txt":
+            case "md":
+            case "csv":
+            case "json":
+            case "xml":
+            case "html":
+            case "htm":
+            case "rtf":
                 return "document";
             default:
                 return "other";
@@ -1013,29 +1208,43 @@ public class MainActivity extends Activity {
 
     private void entryDialog(VaultDb.Entry entry) {
         StringBuilder sb = new StringBuilder();
-        sb.append("文件名：").append(entry.displayName).append("
-");
-        sb.append("相对路径：").append(entry.relPath).append("
-");
-        sb.append("分类：").append(entry.category).append("
-");
-        sb.append("标签：").append(TextUtils.isEmpty(entry.tags) ? "（无）" : entry.tags).append("
-");
-        sb.append("大小：").append(entry.size).append(" B
-");
+        sb.append("文件名：").append(entry.displayName).append("\n");
+        sb.append("相对路径：").append(entry.relPath).append("\n");
+        sb.append("分类：").append(entry.category).append("\n");
+        sb.append("标签：");
+        sb.append(TextUtils.isEmpty(entry.tags)
+                ? "（无）"
+                : entry.tags);
+        sb.append("\n");
+        sb.append("大小：").append(entry.size).append(" B\n");
         sb.append("状态：").append(entry.status);
         String reason = VaultDb.statusReason(entry.status);
-        if (!reason.isEmpty()) sb.append(" ").append(reason);
+        if (!reason.isEmpty()) {
+            sb.append(" ").append(reason);
+        }
 
         new AlertDialog.Builder(this)
                 .setTitle(entry.displayName)
                 .setMessage(sb.toString())
-                .setPositiveButton("编辑标签", (d, w) -> editTagsDialog(entry))
+                .setPositiveButton(
+                        "编辑标签",
+                        (d, w) -> editTagsDialog(entry)
+                )
                 .setNeutralButton("复制路径", (d, w) -> {
-                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    ClipboardManager cm =
+                            (ClipboardManager) getSystemService(
+                                    CLIPBOARD_SERVICE
+                            );
                     if (cm != null) {
-                        cm.setPrimaryClip(ClipData.newPlainText("path", entry.relPath));
-                        statusView.setText("已复制路径：" + entry.relPath);
+                        cm.setPrimaryClip(
+                                ClipData.newPlainText(
+                                        "path",
+                                        entry.relPath
+                                )
+                        );
+                        statusView.setText(
+                                "已复制路径：" + entry.relPath
+                        );
                     }
                 })
                 .setNegativeButton("关闭", null)
@@ -1051,13 +1260,18 @@ public class MainActivity extends Activity {
                 .setTitle("编辑标签：" + entry.displayName)
                 .setView(input)
                 .setPositiveButton("保存", (d, w) -> {
-                    String newTags = input.getText().toString().trim();
+                    String newTags =
+                            input.getText().toString().trim();
                     try {
                         db.updateTags(entry.id, newTags);
                         entry.tags = newTags;
-                        statusView.setText("已更新标签：" + entry.displayName);
+                        statusView.setText(
+                                "已更新标签：" + entry.displayName
+                        );
                     } catch (Exception e) {
-                        statusView.setText("更新标签失败：" + e.getMessage());
+                        statusView.setText(
+                                "更新标签失败：" + e.getMessage()
+                        );
                     }
                     safeRefreshTagsSpinner();
                     safeRefreshListAndHonesty();
@@ -1066,3 +1280,4 @@ public class MainActivity extends Activity {
                 .show();
     }
 }
+// CHECKSUM: 1019-29876
