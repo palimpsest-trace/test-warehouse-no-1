@@ -142,7 +142,7 @@ public class PreviewActivity extends Activity {
             File vault = new File(documents, "Vault");
             currentFile = new File(vault, relPath);
             if (!currentFile.exists()) {
-                showError("文件已不在：" + currentFile.getAbsolutePath());
+                showMissing();
                 return false;
             }
             if (!currentFile.canRead()) {
@@ -155,7 +155,7 @@ public class PreviewActivity extends Activity {
         if ("SAF".equals(mode)) {
             DocumentFile doc = resolveSafDoc();
             if (doc == null || !doc.exists()) {
-                showError("SAF 文件不存在或授权失效：" + relPath);
+                showMissing();
                 return false;
             }
             currentUri = doc.getUri();
@@ -668,9 +668,6 @@ public class PreviewActivity extends Activity {
     private void showMissing() {
         statusView.setText("文件已不在：请回主界面重建索引。");
         previewContainer.removeAllViews();
-        TextView tv = new TextView(this);
-        tv.setText("文件已不在。");
-        previewContainer.addView(tv);
         openOtherButton.setText("返回主界面重建索引");
         openOtherButton.setOnClickListener(v -> backToRebuild());
     }
@@ -712,4 +709,4 @@ public class PreviewActivity extends Activity {
         }
     }
 }
-// CHECKSUM: 520-16880
+// CHECKSUM: 517-16780
