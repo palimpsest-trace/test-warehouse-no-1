@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private static final int REQ_SAF = 2001;
     private static final int REQ_BASIC_STORAGE = 2002;
     private static final int REQ_PICK_FILE = 2003;
+    private static final int REQ_EDIT_NOTE = 2004;
 
     private static final String PREF_SAF = "saf_uri";
     private static final String TEST_TEXT = "M0 公共目录测试文件\n";
@@ -126,6 +127,10 @@ public class MainActivity extends Activity {
         pickFile.setText("选择一个文件并复制进来");
         pickFile.setOnClickListener(v -> pickFile());
 
+        Button newNote = new Button(this);
+        newNote.setText("新建笔记");
+        newNote.setOnClickListener(v -> newNote());
+
         Button rebuild = new Button(this);
         rebuild.setText("按公共目录重建索引");
         rebuild.setOnClickListener(v -> rebuildIndex());
@@ -178,6 +183,7 @@ public class MainActivity extends Activity {
         root.addView(chooseSaf);
         root.addView(putTest);
         root.addView(pickFile);
+        root.addView(newNote);
         root.addView(rebuild);
         root.addView(searchInput);
         root.addView(categorySpinner);
@@ -254,7 +260,8 @@ public class MainActivity extends Activity {
                         if (position < tagAdapter.getCount()) {
                             label = tagAdapter.getItem(position);
                         }
-                        if (label == null || "标签：全部".equals(label)) {
+                        if (label == null
+                                || "标签：全部".equals(label)) {
                             currentTag = "all";
                         } else if (label.startsWith("标签：")) {
                             currentTag = label.substring(3);
@@ -273,7 +280,7 @@ public class MainActivity extends Activity {
         listView.setOnItemClickListener((parent, view, position, id) -> {
             VaultDb.Entry entry = adapter.getItem(position);
             if (entry != null) {
-                entryDialog(entry);
+                onEntryClicked(entry);
             }
         });
     }
@@ -283,6 +290,14 @@ public class MainActivity extends Activity {
                 Environment.DIRECTORY_DOCUMENTS
         );
         return new File(documents, "Vault");
+    }
+
+    private File publicNotesDir() {
+        return new File(publicVault(), "notes");
+    }
+
+    private File publicNotesHistoryDir() {
+        return new File(publicNotesDir(), ".history");
     }
 
     private boolean hasAllFilesAccess() {
@@ -368,7 +383,9 @@ public class MainActivity extends Activity {
         try {
             stats = db.countStats();
         } catch (Exception e) {
-            honestyView.setText("诚实度统计失败：" + e.getMessage());
+            honestyView.setText(
+                    "诚实度统计失败：" + e.getMessage()
+            );
             return;
         }
 
@@ -488,6 +505,365 @@ public class MainActivity extends Activity {
         startActivityForResult(i, REQ_PICK_FILE);
     }
 
+    private void newNote() {
+        if ("NONE".equals(currentMode())) {
+            statusView.setText(
+                    "失败：当前没有可用根，不能新建笔记。"
+            );
+            return;
+        }
+        noteNameDialog();
+    }
+
+    private void noteNameDialog() {
+        EditText input = new EditText(this);
+        input.setHint("输入笔记标题（不含扩展名）");
+
+        new AlertDialog.Builder(this)
+                .setTitle("新建笔记")
+                .setView(input)
+                .setPositiveButton("创建", (d, w) -> {
+                    String raw = input.getText().toString().trim();
+                    String safe = sanitizeFileName(raw);
+                    if (TextUtils.isEmpty(safe)) {
+                        safe = "note";
+                    }
+                    String name = safe + ".md";
+                    try {
+                        if ("PUBLIC".equals(currentMode())) {
+                            createNotePublic(name);
+                        } else {
+                            createNoteSaf(name);
+                        }
+                    } catch (Exception e) {
+                        String msg = "创建笔记失败：";
+                        msg += e.getClass().getSimpleName();
+                        msg += ": " + e.getMessage();
+                        statusView.setText(msg);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private String sanitizeFileName(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        s = s.replace('/', '_');
+        s = s.replace('\\', '_');
+        s = s.replace(':', '_');
+        s = s.replace('*', '_');
+        s = s.replace('?', '_');
+        s = s.replace('"', '_');
+        s = s.replace('<', '_');
+        s = s.replace('>', '_');
+        s = s.replace('|', '_');
+        if (s.endsWith(".")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s;
+    }
+
+    private void createNotePublic(String originalName) {
+        File notes = publicNotesDir();
+        if (!notes.exists() && !notes.mkdirs()) {
+            String msg = "失败：不能创建目录 ";
+            msg += notes.getAbsolutePath();
+            msg += "（权限被拒或空间不足）";
+            statusView.setText(msg);
+            return;
+        }
+        String finalName = uniqueNameInDir(notes, originalName);
+        File dest = new File(notes, finalName);
+        try {
+            FileOutputStream out = new FileOutputStream(dest);
+            out.write("".getBytes(StandardCharsets.UTF_8));
+            out.close();
+        } catch (Exception e) {
+            statusView.setText(
+                    "失败：创建笔记文件：" + e.getMessage()
+            );
+            return;
+        }
+
+        String rel = "notes/" + dest.getName();
+        String content = "";
+        try {
+            db.upsertMeta(
+                    "note:" + rel,
+                    "note",
+                    dest.getName(),
+                    rel,
+                    dest.length(),
+                    dest.lastModified(),
+                    null,
+                    "ok",
+                    "document",
+                    0,
+                    content
+            );
+        } catch (Exception e) {
+            statusView.setText(
+                    "笔记文件已创建，但入库失败：" + e.getMessage()
+            );
+        }
+
+        openNoteEditor("note:" + rel, rel, dest.getName(), "");
+    }
+
+    private void createNoteSaf(String originalName) {
+        String saf = prefs.getString(PREF_SAF, "");
+        if (TextUtils.isEmpty(saf)) {
+            statusView.setText("失败：没有 SAF 授权目录。");
+            return;
+        }
+        DocumentFile tree = DocumentFile.fromTreeUri(
+                this,
+                Uri.parse(saf)
+        );
+        if (tree == null || !tree.exists()) {
+            statusView.setText("失败：SAF 目录不存在或授权失效。");
+            return;
+        }
+
+        DocumentFile notes = tree.findFile("notes");
+        if (notes == null || !notes.isDirectory()) {
+            notes = tree.createDirectory("notes");
+        }
+        if (notes == null) {
+            statusView.setText("失败：不能创建 notes（权限被拒）。");
+            return;
+        }
+
+        String finalName = uniqueNameInSaf(notes, originalName);
+        DocumentFile dest = notes.createFile(
+                "text/markdown",
+                finalName
+        );
+        if (dest == null) {
+            statusView.setText("失败：不能创建笔记文件（权限被拒）。");
+            return;
+        }
+
+        try {
+            OutputStream out = getContentResolver()
+                    .openOutputStream(dest.getUri());
+            if (out != null) {
+                out.write("".getBytes(StandardCharsets.UTF_8));
+                out.close();
+            }
+        } catch (Exception e) {
+            statusView.setText(
+                    "失败：初始化笔记文件：" + e.getMessage()
+            );
+            return;
+        }
+
+        String name = dest.getName();
+        if (TextUtils.isEmpty(name)) name = finalName;
+        String rel = "notes/" + name;
+
+        try {
+            db.upsertMeta(
+                    "note:" + rel,
+                    "note",
+                    name,
+                    rel,
+                    dest.length(),
+                    dest.lastModified(),
+                    null,
+                    "ok",
+                    "document",
+                    0,
+                    ""
+            );
+        } catch (Exception e) {
+            statusView.setText(
+                    "笔记文件已创建，但入库失败：" + e.getMessage()
+            );
+        }
+
+        openNoteEditor("note:" + rel, rel, name, "");
+    }
+
+    private String uniqueNameInDir(File dir, String original) {
+        if (!new File(dir, original).exists()) return original;
+        int dot = original.lastIndexOf('.');
+        String base = dot > 0
+                ? original.substring(0, dot)
+                : original;
+        String ext = dot > 0 ? original.substring(dot) : "";
+        for (int n = 2; ; n++) {
+            String candidate = base + " (" + n + ")" + ext;
+            if (!new File(dir, candidate).exists()) {
+                return candidate;
+            }
+        }
+    }
+
+    private String uniqueNameInSaf(
+            DocumentFile dir,
+            String original
+    ) {
+        if (dir.findFile(original) == null) return original;
+        int dot = original.lastIndexOf('.');
+        String base = dot > 0
+                ? original.substring(0, dot)
+                : original;
+        String ext = dot > 0 ? original.substring(dot) : "";
+        for (int n = 2; ; n++) {
+            String candidate = base + " (" + n + ")" + ext;
+            if (dir.findFile(candidate) == null) {
+                return candidate;
+            }
+        }
+    }
+
+    private void openNoteEditor(
+            String entryId,
+            String relPath,
+            String displayName,
+            String initialContent
+    ) {
+        Intent i = new Intent(this, NoteEditorActivity.class);
+        i.putExtra("entry_id", entryId);
+        i.putExtra("rel_path", relPath);
+        i.putExtra("display_name", displayName);
+        i.putExtra("initial_content", initialContent);
+        i.putExtra("mode", currentMode());
+        i.putExtra("saf_uri", prefs.getString(PREF_SAF, ""));
+        startActivityForResult(i, REQ_EDIT_NOTE);
+    }
+
+    private void onEntryClicked(VaultDb.Entry entry) {
+        if ("note".equals(entry.type)) {
+            String content = "";
+            try {
+                if ("PUBLIC".equals(currentMode())) {
+                    File f = new File(publicVault(), entry.relPath);
+                    content = readTextFromFile(f);
+                } else {
+                    DocumentFile tree = resolveSafTree();
+                    if (tree != null) {
+                        DocumentFile doc = resolveSafFile(
+                                tree,
+                                entry.relPath
+                        );
+                        if (doc != null) {
+                            content = readTextFromUri(
+                                    doc.getUri(),
+                                    entry.displayName
+                            );
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            openNoteEditor(
+                    entry.id,
+                    entry.relPath,
+                    entry.displayName,
+                    content
+            );
+            return;
+        }
+        entryDialog(entry);
+    }
+
+    private DocumentFile resolveSafTree() {
+        String saf = prefs.getString(PREF_SAF, "");
+        if (TextUtils.isEmpty(saf)) return null;
+        try {
+            return DocumentFile.fromTreeUri(
+                    this,
+                    Uri.parse(saf)
+            );
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private DocumentFile resolveSafFile(
+            DocumentFile tree,
+            String relPath
+    ) {
+        if (tree == null || TextUtils.isEmpty(relPath)) {
+            return null;
+        }
+        String[] parts = relPath.split("/");
+        DocumentFile cur = tree;
+        for (String part : parts) {
+            if (TextUtils.isEmpty(part)) continue;
+            cur = cur.findFile(part);
+            if (cur == null) return null;
+        }
+        return cur;
+    }
+
+    private void openWithOtherAppForNote(
+            String relPath,
+            String displayName
+    ) {
+        try {
+            if ("PUBLIC".equals(currentMode())) {
+                File f = new File(publicVault(), relPath);
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(
+                        Uri.fromFile(f),
+                        "text/markdown"
+                );
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(i);
+            } else {
+                DocumentFile tree = resolveSafTree();
+                DocumentFile doc = resolveSafFile(tree, relPath);
+                if (doc == null) {
+                    statusView.setText(
+                            "失败：找不到 SAF 文件：" + relPath
+                    );
+                    return;
+                }
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(doc.getUri(), "text/markdown");
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(i);
+            }
+        } catch (Exception e) {
+            statusView.setText(
+                    "失败：用其它应用打开：" + e.getMessage()
+            );
+        }
+    }
+
+    private void openNoteEditorFromDialog(VaultDb.Entry entry) {
+        String content = "";
+        try {
+            if ("PUBLIC".equals(currentMode())) {
+                File f = new File(publicVault(), entry.relPath);
+                content = readTextFromFile(f);
+            } else {
+                DocumentFile tree = resolveSafTree();
+                DocumentFile doc = resolveSafFile(
+                        tree,
+                        entry.relPath
+                );
+                if (doc != null) {
+                    content = readTextFromUri(
+                            doc.getUri(),
+                            entry.displayName
+                    );
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        openNoteEditor(
+                entry.id,
+                entry.relPath,
+                entry.displayName,
+                content
+        );
+    }
+
     @Override
     protected void onActivityResult(
             int requestCode,
@@ -537,6 +913,12 @@ public class MainActivity extends Activity {
                 msg += ": " + e.getMessage();
                 statusView.setText(msg);
             }
+            return;
+        }
+
+        if (requestCode == REQ_EDIT_NOTE) {
+            safeRefreshUi();
+            return;
         }
     }
 
@@ -613,10 +995,7 @@ public class MainActivity extends Activity {
             return;
         }
 
-        DocumentFile tree = DocumentFile.fromTreeUri(
-                this,
-                Uri.parse(saf)
-        );
+        DocumentFile tree = resolveSafTree();
         if (tree == null || !tree.exists()) {
             statusView.setText("失败：SAF 目录不存在或授权失效。");
             return;
@@ -835,10 +1214,7 @@ public class MainActivity extends Activity {
             return;
         }
 
-        DocumentFile tree = DocumentFile.fromTreeUri(
-                this,
-                Uri.parse(saf)
-        );
+        DocumentFile tree = resolveSafTree();
         if (tree == null || !tree.exists()) {
             statusView.setText("失败：SAF 目录不存在或授权失效。");
             return;
@@ -973,11 +1349,7 @@ public class MainActivity extends Activity {
                 }
                 scanPublic(vault, vault, seen);
             } else {
-                String saf = prefs.getString(PREF_SAF, "");
-                DocumentFile tree = DocumentFile.fromTreeUri(
-                        this,
-                        Uri.parse(saf)
-                );
+                DocumentFile tree = resolveSafTree();
                 if (tree == null || !tree.exists()) {
                     statusView.setText(
                             "失败：SAF 目录不存在或授权失效。"
@@ -1005,6 +1377,9 @@ public class MainActivity extends Activity {
 
         for (File child : children) {
             if (child.isDirectory()) {
+                if (".history".equals(child.getName())) {
+                    continue;
+                }
                 scanPublic(root, child, seen);
             } else {
                 String rel = relativePath(root, child);
@@ -1017,11 +1392,14 @@ public class MainActivity extends Activity {
                         : "";
                 int contentIndexed =
                         TextUtils.isEmpty(content) ? 0 : 1;
+                boolean isNote = rel.startsWith("notes/")
+                        && rel.toLowerCase().endsWith(".md");
+                String type = isNote ? "note" : "file";
 
                 try {
                     db.upsertMeta(
-                            "file:" + rel,
-                            "file",
+                            type + ":" + rel,
+                            type,
                             child.getName(),
                             rel,
                             child.length(),
@@ -1062,6 +1440,9 @@ public class MainActivity extends Activity {
         for (DocumentFile child : children) {
             String name = child.getName();
             if (name == null) name = "(无文件名)";
+            if (".history".equals(name)) {
+                continue;
+            }
             String rel = TextUtils.isEmpty(prefix)
                     ? name
                     : prefix + "/" + name;
@@ -1078,11 +1459,14 @@ public class MainActivity extends Activity {
                         : "";
                 int contentIndexed =
                         TextUtils.isEmpty(content) ? 0 : 1;
+                boolean isNote = rel.startsWith("notes/")
+                        && rel.toLowerCase().endsWith(".md");
+                String type = isNote ? "note" : "file";
 
                 try {
                     db.upsertMeta(
-                            "file:" + rel,
-                            "file",
+                            type + ":" + rel,
+                            type,
                             name,
                             rel,
                             child.length(),
@@ -1223,32 +1607,97 @@ public class MainActivity extends Activity {
             sb.append(" ").append(reason);
         }
 
-        new AlertDialog.Builder(this)
-                .setTitle(entry.displayName)
-                .setMessage(sb.toString())
-                .setPositiveButton(
-                        "编辑标签",
-                        (d, w) -> editTagsDialog(entry)
-                )
-                .setNeutralButton("复制路径", (d, w) -> {
-                    ClipboardManager cm =
-                            (ClipboardManager) getSystemService(
-                                    CLIPBOARD_SERVICE
-                            );
-                    if (cm != null) {
-                        cm.setPrimaryClip(
-                                ClipData.newPlainText(
-                                        "path",
-                                        entry.relPath
-                                )
-                        );
-                        statusView.setText(
-                                "已复制路径：" + entry.relPath
-                        );
-                    }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+        AlertDialog.Builder b =
+                new AlertDialog.Builder(this)
+                        .setTitle(entry.displayName)
+                        .setMessage(sb.toString())
+                        .setPositiveButton(
+                                "编辑标签",
+                                (d, w) -> editTagsDialog(entry)
+                        )
+                        .setNeutralButton("复制路径", (d, w) -> {
+                            ClipboardManager cm =
+                                    (ClipboardManager)
+                                            getSystemService(
+                                                    CLIPBOARD_SERVICE
+                                            );
+                            if (cm != null) {
+                                cm.setPrimaryClip(
+                                        ClipData.newPlainText(
+                                                "path",
+                                                entry.relPath
+                                        )
+                                );
+                                statusView.setText(
+                                        "已复制路径：" + entry.relPath
+                                );
+                            }
+                        })
+                        .setNegativeButton("关闭", null);
+
+        if ("note".equals(entry.type)) {
+            b.setNeutralButton("编辑笔记", (d, w) -> {
+                openNoteEditorFromDialog(entry);
+            });
+        } else {
+            b.setNeutralButton("用其它应用打开", (d, w) -> {
+                openWithOtherAppForEntry(entry);
+            });
+        }
+
+        b.show();
+    }
+
+    private void openWithOtherAppForEntry(VaultDb.Entry entry) {
+        try {
+            if ("PUBLIC".equals(currentMode())) {
+                File f = new File(publicVault(), entry.relPath);
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                String mime = guessMime(entry.displayName);
+                i.setDataAndType(Uri.fromFile(f), mime);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(i);
+            } else {
+                DocumentFile tree = resolveSafTree();
+                DocumentFile doc = resolveSafFile(
+                        tree,
+                        entry.relPath
+                );
+                if (doc == null) {
+                    statusView.setText(
+                            "失败：找不到 SAF 文件：" + entry.relPath
+                    );
+                    return;
+                }
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(
+                        doc.getUri(),
+                        guessMime(entry.displayName)
+                );
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(i);
+            }
+        } catch (Exception e) {
+            statusView.setText(
+                    "失败：用其它应用打开：" + e.getMessage()
+            );
+        }
+    }
+
+    private String guessMime(String name) {
+        if (name == null) return "application/octet-stream";
+        String lower = name.toLowerCase();
+        if (lower.endsWith(".md")) return "text/markdown";
+        if (lower.endsWith(".txt")) return "text/plain";
+        if (lower.endsWith(".jpg")
+                || lower.endsWith(".jpeg")) {
+            return "image/jpeg";
+        }
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".pdf")) return "application/pdf";
+        if (lower.endsWith(".mp4")) return "video/mp4";
+        if (lower.endsWith(".mp3")) return "audio/mpeg";
+        return "application/octet-stream";
     }
 
     private void editTagsDialog(VaultDb.Entry entry) {
@@ -1280,4 +1729,4 @@ public class MainActivity extends Activity {
                 .show();
     }
 }
-// CHECKSUM: 1019-29876
+// CHECKSUM: 1039-32741
