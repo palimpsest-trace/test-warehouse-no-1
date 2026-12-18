@@ -48,7 +48,8 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_FILE = 2003;
 
     private static final String PREF_SAF = "saf_uri";
-    private static final String TEST_TEXT = "M0 公共目录测试文件\n";
+    private static final String TEST_TEXT = "M0 公共目录测试文件
+";
 
     private TextView rootView;
     private TextView honestyView;
@@ -81,9 +82,18 @@ public class MainActivity extends Activity {
         db = new VaultDb(this);
 
         buildUi();
+
+        try {
+            db.ensureFtsChecked();
+        } catch (Exception e) {
+            statusView.setText(
+                    "FTS 检查失败：" + e.getClass().getSimpleName() + ": " + e.getMessage()
+            );
+        }
+
         initListeners();
-        refreshTagsSpinner();
-        refreshUi();
+        safeRefreshTagsSpinner();
+        safeRefreshUi();
     }
 
     private void buildUi() {
@@ -177,8 +187,10 @@ public class MainActivity extends Activity {
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                refreshList();
+            @Override
+            public void afterTextChanged(Editable s) {
+                // 搜索可能触发 FTS 降级，所以同时刷新 honesty 与列表
+                safeRefreshListAndHonesty();
             }
         });
 
@@ -186,7 +198,7 @@ public class MainActivity extends Activity {
             @Override
             public void onItemSelected(AdapterView<?> parent, android.view.View view, int position, long id) {
                 currentCategory = CATEGORY_VALUES[position];
-                refreshList();
+                safeRefreshListAndHonesty();
             }
 
             @Override
@@ -197,13 +209,13 @@ public class MainActivity extends Activity {
         tagSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, android.view.View view, int position, long id) {
-                String label = tagAdapter.getItem(position);
+                String label = position < tagAdapter.getCount() ? tagAdapter.getItem(position) : null;
                 if (label == null || "标签：全部".equals(label)) {
                     currentTag = "all";
                 } else {
                     currentTag = label.startsWith("标签：") ? label.substring(3) : label;
                 }
-                refreshList();
+                safeRefreshListAndHonesty();
             }
 
             @Override
@@ -240,15 +252,58 @@ public class MainActivity extends Activity {
         return "NONE";
     }
 
+    private void safeRefreshTagsSpinner() {
+        try {
+            refreshTagsSpinner();
+        } catch (Exception e) {
+            if (statusView != null) {
+                statusView.setText(
+                        "刷新标签失败：" + e.getClass().getSimpleName() + ": " + e.getMessage()
+                );
+            }
+        }
+    }
+
+    private void safeRefreshUi() {
+        try {
+            refreshUi();
+        } catch (Exception e) {
+            if (statusView != null) {
+                statusView.setText(
+                        "刷新界面失败：" + e.getClass().getSimpleName() + ": " + e.getMessage()
+                );
+            }
+        }
+    }
+
+    private void safeRefreshListAndHonesty() {
+        try {
+            refreshList();
+        } catch (Exception e) {
+            if (statusView != null) {
+                statusView.setText(
+                        "搜索失败：" + e.getClass().getSimpleName() + ": " + e.getMessage()
+                );
+            }
+        }
+        try {
+            refreshHonesty();
+        } catch (Exception ignored) {
+        }
+    }
+
     private void refreshUi() {
         String mode = currentMode();
 
         if ("PUBLIC".equals(mode)) {
-            rootView.setText("当前根：所有文件访问\n" + publicVault().getAbsolutePath());
+            rootView.setText("当前根：所有文件访问
+" + publicVault().getAbsolutePath());
         } else if ("SAF".equals(mode)) {
-            rootView.setText("当前根：SAF 降级\n" + prefs.getString(PREF_SAF, ""));
+            rootView.setText("当前根：SAF 降级
+" + prefs.getString(PREF_SAF, ""));
         } else {
-            rootView.setText("当前根：未授权\n请允许所有文件访问，或改用选择文件夹。");
+            rootView.setText("当前根：未授权
+请允许所有文件访问，或改用选择文件夹。");
         }
 
         refreshHonesty();
@@ -256,18 +311,46 @@ public class MainActivity extends Activity {
     }
 
     private void refreshHonesty() {
-        int[] stats = db.countStats();
+        int[] stats;
+        try {
+            stats = db.countStats();
+        } catch (Exception e) {
+            honestyView.setText("诚实度统计失败：" + e.getMessage());
+            return;
+        }
+
         int total = stats[0];
         int ok = stats[1];
         int notOk = stats[2];
+        int notIndexed = stats[3];
 
         StringBuilder sb = new StringBuilder();
         sb.append("条目总数：").append(total)
                 .append(" | 可搜索(ok)：").append(ok)
-                .append(" | 未索引(missing/unreadable)：").append(notOk);
+                .append(" | 未索引(无全文)：").append(notIndexed)
+                .append(" | 失效(missing/unreadable)：").append(notOk);
+
+        boolean ftsAvail;
+        String ftsErr;
+        try {
+            ftsAvail = db.isFtsAvailable();
+            ftsErr = db.getFtsError();
+        } catch (Exception e) {
+            ftsAvail = false;
+            ftsErr = e.getMessage();
+        }
+
+        if (!ftsAvail) {
+            sb.append("
+注意：FTS5 不可用，已降级为 LIKE 搜索（仅文件名/路径/标签）。");
+            if (!TextUtils.isEmpty(ftsErr)) {
+                sb.append("原因：").append(ftsErr);
+            }
+        }
 
         if (!"PUBLIC".equals(currentMode())) {
-            sb.append("\n注意：当前不是所有文件访问模式，仅扫描 SAF 授权根，其它位置未扫描。");
+            sb.append("
+注意：当前不是所有文件访问模式，仅扫描 SAF 授权根，其它位置未扫描。");
         }
 
         honestyView.setText(sb.toString());
@@ -363,7 +446,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 statusView.setText("失败：保存 SAF 授权失败：" + e.getMessage());
             }
-            refreshUi();
+            safeRefreshUi();
             return;
         }
 
@@ -373,14 +456,20 @@ public class MainActivity extends Activity {
                 statusView.setText("失败：没有拿到文件 URI。");
                 return;
             }
-            copySelectedFile(uri);
+            try {
+                copySelectedFile(uri);
+            } catch (Exception e) {
+                statusView.setText(
+                        "失败：复制文件：" + e.getClass().getSimpleName() + ": " + e.getMessage()
+                );
+            }
         }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        refreshUi();
+        safeRefreshUi();
     }
 
     @Override
@@ -388,7 +477,7 @@ public class MainActivity extends Activity {
             int requestCode, String[] permissions, int[] grantResults
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        refreshUi();
+        safeRefreshUi();
     }
 
     private void putTestFile() {
@@ -610,22 +699,30 @@ public class MainActivity extends Activity {
         String content = readTextFromFile(dest);
         int contentIndexed = TextUtils.isEmpty(content) ? 0 : 1;
 
-        db.upsertMeta(
-                "file:" + rel,
-                "file",
-                dest.getName(),
-                rel,
-                dest.length(),
-                dest.lastModified(),
-                null,
-                "ok",
-                category,
-                contentIndexed,
-                content
-        );
+        try {
+            db.upsertMeta(
+                    "file:" + rel,
+                    "file",
+                    dest.getName(),
+                    rel,
+                    dest.length(),
+                    dest.lastModified(),
+                    null,
+                    "ok",
+                    category,
+                    contentIndexed,
+                    content
+            );
+        } catch (Exception e) {
+            statusView.setText(
+                    "已复制到 " + dest.getAbsolutePath() + "，但入库失败：" + e.getMessage()
+            );
+            safeRefreshUi();
+            return;
+        }
 
         statusView.setText("已复制：" + dest.getAbsolutePath());
-        refreshUi();
+        safeRefreshUi();
     }
 
     private void copyToSaf(Uri sourceUri, String originalName) {
@@ -702,22 +799,30 @@ public class MainActivity extends Activity {
         String content = readTextFromUri(dest.getUri(), name);
         int contentIndexed = TextUtils.isEmpty(content) ? 0 : 1;
 
-        db.upsertMeta(
-                "file:" + rel,
-                "file",
-                name,
-                rel,
-                dest.length(),
-                dest.lastModified(),
-                null,
-                "ok",
-                category,
-                contentIndexed,
-                content
-        );
+        try {
+            db.upsertMeta(
+                    "file:" + rel,
+                    "file",
+                    name,
+                    rel,
+                    dest.length(),
+                    dest.lastModified(),
+                    null,
+                    "ok",
+                    category,
+                    contentIndexed,
+                    content
+            );
+        } catch (Exception e) {
+            statusView.setText(
+                    "已复制到 " + dest.getUri() + "，但入库失败：" + e.getMessage()
+            );
+            safeRefreshUi();
+            return;
+        }
 
         statusView.setText("已复制：" + dest.getUri());
-        refreshUi();
+        safeRefreshUi();
     }
 
     private void rebuildIndex() {
@@ -752,8 +857,8 @@ public class MainActivity extends Activity {
 
             db.markMissingExcept(seen);
             statusView.setText("重建完成：扫描到 " + seen.size() + " 个文件。");
-            refreshTagsSpinner();
-            refreshUi();
+            safeRefreshTagsSpinner();
+            safeRefreshUi();
         } catch (Exception e) {
             statusView.setText("失败：重建索引：" + e.getMessage());
         }
@@ -775,19 +880,22 @@ public class MainActivity extends Activity {
                 String content = "ok".equals(status) ? readTextFromFile(child) : "";
                 int contentIndexed = TextUtils.isEmpty(content) ? 0 : 1;
 
-                db.upsertMeta(
-                        "file:" + rel,
-                        "file",
-                        child.getName(),
-                        rel,
-                        child.length(),
-                        child.lastModified(),
-                        null,
-                        status,
-                        category,
-                        contentIndexed,
-                        content
-                );
+                try {
+                    db.upsertMeta(
+                            "file:" + rel,
+                            "file",
+                            child.getName(),
+                            rel,
+                            child.length(),
+                            child.lastModified(),
+                            null,
+                            status,
+                            category,
+                            contentIndexed,
+                            content
+                    );
+                } catch (Exception ignored) {
+                }
             }
         }
     }
@@ -824,19 +932,22 @@ public class MainActivity extends Activity {
                         : "";
                 int contentIndexed = TextUtils.isEmpty(content) ? 0 : 1;
 
-                db.upsertMeta(
-                        "file:" + rel,
-                        "file",
-                        name,
-                        rel,
-                        child.length(),
-                        child.lastModified(),
-                        null,
-                        status,
-                        category,
-                        contentIndexed,
-                        content
-                );
+                try {
+                    db.upsertMeta(
+                            "file:" + rel,
+                            "file",
+                            name,
+                            rel,
+                            child.length(),
+                            child.lastModified(),
+                            null,
+                            status,
+                            category,
+                            contentIndexed,
+                            content
+                    );
+                } catch (Exception ignored) {
+                }
             }
         }
     }
@@ -886,8 +997,7 @@ public class MainActivity extends Activity {
             case "jpg": case "jpeg": case "png": case "gif": case "bmp":
             case "webp": case "heic": case "heif":
                 return "image";
-            case "mp4": case "mov": case "avi": case "mkv": case "webm":
-            case "3gp": case "m4v":
+            case "mp4": case "mov": case "avi": case "mkv": case "webm":            case "3gp": case "m4v":
                 return "video";
             case "mp3": case "wav": case "flac": case "m4a": case "ogg":
             case "aac": case "wma":
@@ -903,11 +1013,16 @@ public class MainActivity extends Activity {
 
     private void entryDialog(VaultDb.Entry entry) {
         StringBuilder sb = new StringBuilder();
-        sb.append("文件名：").append(entry.displayName).append("\n");
-        sb.append("相对路径：").append(entry.relPath).append("\n");
-        sb.append("分类：").append(entry.category).append("\n");
-        sb.append("标签：").append(TextUtils.isEmpty(entry.tags) ? "（无）" : entry.tags).append("\n");
-        sb.append("大小：").append(entry.size).append(" B\n");
+        sb.append("文件名：").append(entry.displayName).append("
+");
+        sb.append("相对路径：").append(entry.relPath).append("
+");
+        sb.append("分类：").append(entry.category).append("
+");
+        sb.append("标签：").append(TextUtils.isEmpty(entry.tags) ? "（无）" : entry.tags).append("
+");
+        sb.append("大小：").append(entry.size).append(" B
+");
         sb.append("状态：").append(entry.status);
         String reason = VaultDb.statusReason(entry.status);
         if (!reason.isEmpty()) sb.append(" ").append(reason);
@@ -937,11 +1052,15 @@ public class MainActivity extends Activity {
                 .setView(input)
                 .setPositiveButton("保存", (d, w) -> {
                     String newTags = input.getText().toString().trim();
-                    db.updateTags(entry.id, newTags);
-                    entry.tags = newTags;
-                    statusView.setText("已更新标签：" + entry.displayName);
-                    refreshTagsSpinner();
-                    refreshList();
+                    try {
+                        db.updateTags(entry.id, newTags);
+                        entry.tags = newTags;
+                        statusView.setText("已更新标签：" + entry.displayName);
+                    } catch (Exception e) {
+                        statusView.setText("更新标签失败：" + e.getMessage());
+                    }
+                    safeRefreshTagsSpinner();
+                    safeRefreshListAndHonesty();
                 })
                 .setNegativeButton("取消", null)
                 .show();

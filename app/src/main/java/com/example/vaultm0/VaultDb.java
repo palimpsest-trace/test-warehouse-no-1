@@ -16,6 +16,10 @@ public class VaultDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "vault.db";
     private static final int DB_VERSION = 2;
 
+    private boolean ftsAvailable = false;
+    private String ftsError = "";
+    private boolean ftsChecked = false;
+
     public static class Entry {
         public String id;
         public String type;
@@ -36,12 +40,14 @@ public class VaultDb extends SQLiteOpenHelper {
             if (!"ok".equals(status)) {
                 sb.append(" [").append(status).append("]");
             }
-            sb.append("\n");
+            sb.append("
+");
             sb.append(category == null ? "other" : category);
             if (!TextUtils.isEmpty(tags)) {
                 sb.append(" | ").append(tags);
             }
-            sb.append("\n").append(relPath);
+            sb.append("
+").append(relPath);
             return sb.toString();
         }
     }
@@ -52,6 +58,7 @@ public class VaultDb extends SQLiteOpenHelper {
 
     @Override
     public void onCreate(SQLiteDatabase db) {
+        // 只建普通表；FTS5 虚拟表在 ensureFtsChecked 里懒创建。
         db.execSQL(
                 "CREATE TABLE entries (" +
                         "id TEXT PRIMARY KEY," +
@@ -67,40 +74,118 @@ public class VaultDb extends SQLiteOpenHelper {
                         "content_indexed INTEGER DEFAULT 0" +
                         ")"
         );
-        db.execSQL(
-                "CREATE VIRTUAL TABLE entries_fts USING fts5(" +
-                        "entry_id UNINDEXED," +
-                        "display_name," +
-                        "rel_path," +
-                        "tags," +
-                        "content," +
-                        "tokenize='unicode61'" +
-                        ")"
-        );
+        db.execSQL("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         if (oldVersion < 2) {
-            db.execSQL("ALTER TABLE entries ADD COLUMN category TEXT DEFAULT 'other'");
-            db.execSQL("ALTER TABLE entries ADD COLUMN tags TEXT DEFAULT ''");
-            db.execSQL("ALTER TABLE entries ADD COLUMN content_indexed INTEGER DEFAULT 0");
-            db.execSQL(
-                    "CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(" +
-                            "entry_id UNINDEXED," +
-                            "display_name," +
-                            "rel_path," +
-                            "tags," +
-                            "content," +
-                            "tokenize='unicode61'" +
-                            ")"
+            try { db.execSQL("ALTER TABLE entries ADD COLUMN category TEXT DEFAULT 'other'"); } catch (Exception ignored) {}
+            try { db.execSQL("ALTER TABLE entries ADD COLUMN tags TEXT DEFAULT ''"); } catch (Exception ignored) {}
+            try { db.execSQL("ALTER TABLE entries ADD COLUMN content_indexed INTEGER DEFAULT 0"); } catch (Exception ignored) {}
+            try { db.execSQL("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)"); } catch (Exception ignored) {}
+        }
+    }
+
+    public synchronized void ensureFtsChecked() {
+        if (ftsChecked) return;
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+
+            boolean exists = false;
+            Cursor c = db.rawQuery(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='entries_fts'",
+                    null
             );
+            try {
+                exists = c.moveToFirst();
+            } finally {
+                c.close();
+            }
+
+            if (!exists) {
+                try {
+                    db.execSQL(
+                            "CREATE VIRTUAL TABLE entries_fts USING fts5(" +
+                                    "entry_id UNINDEXED," +
+                                    "display_name," +
+                                    "rel_path," +
+                                    "tags," +
+                                    "content," +
+                                    "tokenize='unicode61'" +
+                                    ")"
+                    );
+                    ftsAvailable = true;
+                    ftsError = "";
+                    writeMeta(db, "fts_available", "1");
+                    writeMeta(db, "fts_error", "");
+                } catch (Exception e) {
+                    ftsAvailable = false;
+                    ftsError = e.getClass().getSimpleName() + ": " + e.getMessage();
+                    writeMeta(db, "fts_available", "0");
+                    writeMeta(db, "fts_error", ftsError);
+                }
+            } else {
+                String avail = readMeta(db, "fts_available");
+                ftsAvailable = "1".equals(avail);
+                String err = readMeta(db, "fts_error");
+                ftsError = err == null ? "" : err;
+            }
+
+            ftsChecked = true;
+        } catch (Exception e) {
+            ftsAvailable = false;
+            ftsError = "DB 检查失败：" + e.getClass().getSimpleName() + ": " + e.getMessage();
         }
     }
 
     /**
-     * 扫描/重建索引时调用：更新元数据和内容索引，但保留现有 tags。
+     * FTS 运行期失败时调用：字段与 meta 同步更新，界面与建库失败共用一套状态。
      */
+    private synchronized void markFtsBroken(String error) {
+        ftsAvailable = false;
+        ftsError = error == null ? "" : error;
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            writeMeta(db, "fts_available", "0");
+            writeMeta(db, "fts_error", ftsError);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public boolean isFtsAvailable() {
+        ensureFtsChecked();
+        return ftsAvailable;
+    }
+
+    public String getFtsError() {
+        ensureFtsChecked();
+        return ftsError == null ? "" : ftsError;
+    }
+
+    private void writeMeta(SQLiteDatabase db, String key, String value) {
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put("key", key);
+            cv.put("value", value);
+            db.insertWithOnConflict("meta", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String readMeta(SQLiteDatabase db, String key) {
+        try {
+            Cursor c = db.rawQuery("SELECT value FROM meta WHERE key=?", new String[]{key});
+            try {
+                if (c.moveToFirst()) return c.getString(0);
+            } finally {
+                c.close();
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
     public void upsertMeta(
             String id,
             String type,
@@ -114,23 +199,27 @@ public class VaultDb extends SQLiteOpenHelper {
             int contentIndexed,
             String content
     ) {
+        ensureFtsChecked();
         SQLiteDatabase db = getWritableDatabase();
 
         String existingTags = "";
-        Cursor c = db.query(
-                "entries",
-                new String[]{"tags"},
-                "id=?",
-                new String[]{id},
-                null, null, null
-        );
         try {
-            if (c.moveToFirst()) {
-                String t = c.getString(0);
-                if (t != null) existingTags = t;
+            Cursor c = db.query(
+                    "entries",
+                    new String[]{"tags"},
+                    "id=?",
+                    new String[]{id},
+                    null, null, null
+            );
+            try {
+                if (c.moveToFirst()) {
+                    String t = c.getString(0);
+                    if (t != null) existingTags = t;
+                }
+            } finally {
+                c.close();
             }
-        } finally {
-            c.close();
+        } catch (Exception ignored) {
         }
 
         ContentValues cv = new ContentValues();
@@ -148,121 +237,169 @@ public class VaultDb extends SQLiteOpenHelper {
 
         db.insertWithOnConflict("entries", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
 
-        db.execSQL("DELETE FROM entries_fts WHERE entry_id = ?", new Object[]{id});
-        db.execSQL(
-                "INSERT INTO entries_fts(entry_id, display_name, rel_path, tags, content) " +
-                        "VALUES(?, ?, ?, ?, ?)",
-                new Object[]{
-                        id,
-                        displayName == null ? "" : displayName,
-                        relPath == null ? "" : relPath,
-                        existingTags,
-                        content == null ? "" : content
-                }
-        );
+        if (ftsAvailable) {
+            try {
+                db.execSQL("DELETE FROM entries_fts WHERE entry_id = ?", new Object[]{id});
+                db.execSQL(
+                        "INSERT INTO entries_fts(entry_id, display_name, rel_path, tags, content) " +
+                                "VALUES(?, ?, ?, ?, ?)",
+                        new Object[]{
+                                id,
+                                displayName == null ? "" : displayName,
+                                relPath == null ? "" : relPath,
+                                existingTags,
+                                content == null ? "" : content
+                        }
+                );
+            } catch (Exception e) {
+                markFtsBroken("FTS 更新失败：" + e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+        }
     }
 
     public void updateTags(String id, String tags) {
+        ensureFtsChecked();
         SQLiteDatabase db = getWritableDatabase();
 
         ContentValues cv = new ContentValues();
         cv.put("tags", tags == null ? "" : tags);
         db.update("entries", cv, "id=?", new String[]{id});
 
-        String displayName = "";
-        String relPath = "";
-        String content = "";
+        if (ftsAvailable) {
+            try {
+                String displayName = "";
+                String relPath = "";
+                String content = "";
 
-        Cursor c = db.query(
-                "entries",
-                new String[]{"display_name", "rel_path"},
-                "id=?",
-                new String[]{id},
-                null, null, null
-        );
-        try {
-            if (c.moveToFirst()) {
-                displayName = c.getString(0);
-                relPath = c.getString(1);
-            }
-        } finally {
-            c.close();
-        }
-
-        Cursor fc = db.rawQuery(
-                "SELECT content FROM entries_fts WHERE entry_id = ?",
-                new String[]{id}
-        );
-        try {
-            if (fc.moveToFirst()) {
-                String s = fc.getString(0);
-                if (s != null) content = s;
-            }
-        } finally {
-            fc.close();
-        }
-
-        db.execSQL("DELETE FROM entries_fts WHERE entry_id = ?", new Object[]{id});
-        db.execSQL(
-                "INSERT INTO entries_fts(entry_id, display_name, rel_path, tags, content) " +
-                        "VALUES(?, ?, ?, ?, ?)",
-                new Object[]{
-                        id,
-                        displayName == null ? "" : displayName,
-                        relPath == null ? "" : relPath,
-                        tags == null ? "" : tags,
-                        content == null ? "" : content
+                Cursor c = db.query(
+                        "entries",
+                        new String[]{"display_name", "rel_path"},
+                        "id=?",
+                        new String[]{id},
+                        null, null, null
+                );
+                try {
+                    if (c.moveToFirst()) {
+                        displayName = c.getString(0);
+                        relPath = c.getString(1);
+                    }
+                } finally {
+                    c.close();
                 }
-        );
+
+                Cursor fc = db.rawQuery(
+                        "SELECT content FROM entries_fts WHERE entry_id = ?",
+                        new String[]{id}
+                );
+                try {
+                    if (fc.moveToFirst()) {
+                        String s = fc.getString(0);
+                        if (s != null) content = s;
+                    }
+                } finally {
+                    fc.close();
+                }
+
+                db.execSQL("DELETE FROM entries_fts WHERE entry_id = ?", new Object[]{id});
+                db.execSQL(
+                        "INSERT INTO entries_fts(entry_id, display_name, rel_path, tags, content) " +
+                                "VALUES(?, ?, ?, ?, ?)",
+                        new Object[]{
+                                id,
+                                displayName == null ? "" : displayName,
+                                relPath == null ? "" : relPath,
+                                tags == null ? "" : tags,
+                                content == null ? "" : content
+                        }
+                );
+            } catch (Exception e) {
+                markFtsBroken("FTS 更新失败：" + e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+        }
     }
 
     public void markMissingExcept(Set<String> seenRelPaths) {
+        ensureFtsChecked();
         SQLiteDatabase db = getWritableDatabase();
-        Cursor c = db.query(
-                "entries",
-                new String[]{"rel_path"},
-                "type=?",
-                new String[]{"file"},
-                null, null, null
-        );
         try {
-            while (c.moveToNext()) {
-                String rel = c.getString(0);
-                if (!seenRelPaths.contains(rel)) {
-                    ContentValues cv = new ContentValues();
-                    cv.put("status", "missing");
-                    db.update(
-                            "entries",
-                            cv,
-                            "rel_path=? AND type=?",
-                            new String[]{rel, "file"}
-                    );
+            Cursor c = db.query(
+                    "entries",
+                    new String[]{"rel_path"},
+                    "type=?",
+                    new String[]{"file"},
+                    null, null, null
+            );
+            try {
+                while (c.moveToNext()) {
+                    String rel = c.getString(0);
+                    if (!seenRelPaths.contains(rel)) {
+                        ContentValues cv = new ContentValues();
+                        cv.put("status", "missing");
+                        db.update(
+                                "entries",
+                                cv,
+                                "rel_path=? AND type=?",
+                                new String[]{rel, "file"}
+                        );
+                    }
                 }
+            } finally {
+                c.close();
             }
-        } finally {
-            c.close();
+        } catch (Exception ignored) {
         }
     }
 
+    /**
+     * 搜索入口：
+     * 1) FTS 可用且 query 非空 → 独立 try 走 FTS 查询；
+     * 2) FTS 查询抛异常 → markFtsBroken() 同步字段和 meta，然后落到 LIKE；
+     * 3) LIKE 路径查 entries.display_name / rel_path / tags，query 空时只按分类/标签过滤；
+     * 4) LIKE 也失败才返回空列表（不假装 FTS 降级成功）。
+     */
     public List<Entry> search(String query, String category, String tag) {
-        List<Entry> result = new ArrayList<>();
+        ensureFtsChecked();
+
+        if (ftsAvailable && !TextUtils.isEmpty(query)) {
+            try {
+                List<Entry> r = searchWithFts(query, category, tag);
+                if (r != null) {
+                    return r;
+                }
+                // r == null：buildFtsQuery 返回 null（全空白），落到 LIKE
+            } catch (Exception e) {
+                markFtsBroken("FTS 查询失败：" + e.getClass().getSimpleName() + ": " + e.getMessage());
+                // 不返回空列表，落到下面 LIKE 路径
+            }
+        }
+
+        try {
+            return searchWithLike(query, category, tag);
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    private List<Entry> searchWithFts(String query, String category, String tag) {
+        String ftsQuery = buildFtsQuery(query);
+        if (ftsQuery == null) {
+            return null;
+        }
+
         SQLiteDatabase db = getReadableDatabase();
+        List<Entry> result = new ArrayList<>();
 
         StringBuilder sql = new StringBuilder();
         sql.append("SELECT e.id, e.type, e.display_name, e.rel_path, e.size, e.mtime, ");
         sql.append("e.sha256, e.status, e.category, e.tags, e.content_indexed ");
         sql.append("FROM entries e ");
+        sql.append("INNER JOIN (SELECT entry_id FROM entries_fts WHERE entries_fts MATCH ?) f ");
+        sql.append("ON e.id = f.entry_id ");
+        sql.append("WHERE 1=1 ");
 
         List<String> args = new ArrayList<>();
+        args.add(ftsQuery);
 
-        String ftsQuery = buildFtsQuery(query);
-        if (ftsQuery != null) {
-            sql.append("INNER JOIN (SELECT entry_id FROM entries_fts WHERE entries_fts MATCH ?) f ");
-            sql.append("ON e.id = f.entry_id ");
-            args.add(ftsQuery);
-        }
-
-        sql.append("WHERE 1=1 ");
         if (category != null && !"all".equals(category)) {
             sql.append("AND e.category = ? ");
             args.add(category);
@@ -275,22 +412,9 @@ public class VaultDb extends SQLiteOpenHelper {
         sql.append("ORDER BY e.rel_path");
 
         Cursor c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
-
         try {
             while (c.moveToNext()) {
-                Entry e = new Entry();
-                e.id = c.getString(0);
-                e.type = c.getString(1);
-                e.displayName = c.getString(2);
-                e.relPath = c.getString(3);
-                e.size = c.getLong(4);
-                e.mtime = c.getLong(5);
-                e.sha256 = c.getString(6);
-                e.status = c.getString(7);
-                e.category = c.getString(8);
-                e.tags = c.getString(9);
-                e.contentIndexed = c.getInt(10);
-                result.add(e);
+                result.add(readEntry(c));
             }
         } finally {
             c.close();
@@ -299,61 +423,139 @@ public class VaultDb extends SQLiteOpenHelper {
         return result;
     }
 
-    public List<String> getAllTags() {
-        List<String> all = new ArrayList<>();
-        Cursor c = getReadableDatabase().query(
-                "entries",
-                new String[]{"tags"},
-                "tags IS NOT NULL AND tags != ''",
-                null, null, null, null
-        );
+    private List<Entry> searchWithLike(String query, String category, String tag) {
+        SQLiteDatabase db = getReadableDatabase();
+        List<Entry> result = new ArrayList<>();
+
+        StringBuilder sql = new StringBuilder();
+        sql.append("SELECT e.id, e.type, e.display_name, e.rel_path, e.size, e.mtime, ");
+        sql.append("e.sha256, e.status, e.category, e.tags, e.content_indexed ");
+        sql.append("FROM entries e WHERE 1=1 ");
+
+        List<String> args = new ArrayList<>();
+
+        if (!TextUtils.isEmpty(query) && !query.trim().isEmpty()) {
+            String like = "%" + escapeLike(query.trim()) + "%";
+            sql.append("AND (e.display_name LIKE ? ESCAPE '\' ");
+            sql.append("OR e.rel_path LIKE ? ESCAPE '\' ");
+            sql.append("OR e.tags LIKE ? ESCAPE '\') ");
+            args.add(like);
+            args.add(like);
+            args.add(like);
+        }
+
+        if (category != null && !"all".equals(category)) {
+            sql.append("AND e.category = ? ");
+            args.add(category);
+        }
+        if (tag != null && !"all".equals(tag)) {
+            sql.append("AND e.tags LIKE ? ");
+            args.add("%" + tag + "%");
+        }
+
+        sql.append("ORDER BY e.rel_path");
+
+        Cursor c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
         try {
             while (c.moveToNext()) {
-                String tags = c.getString(0);
-                if (tags == null) continue;
-                for (String t : tags.split(",")) {
-                    String trimmed = t.trim();
-                    if (!trimmed.isEmpty() && !all.contains(trimmed)) {
-                        all.add(trimmed);
-                    }
-                }
+                result.add(readEntry(c));
             }
         } finally {
             c.close();
+        }
+
+        return result;
+    }
+
+    private Entry readEntry(Cursor c) {
+        Entry e = new Entry();
+        e.id = c.getString(0);
+        e.type = c.getString(1);
+        e.displayName = c.getString(2);
+        e.relPath = c.getString(3);
+        e.size = c.getLong(4);
+        e.mtime = c.getLong(5);
+        e.sha256 = c.getString(6);
+        e.status = c.getString(7);
+        e.category = c.getString(8);
+        e.tags = c.getString(9);
+        e.contentIndexed = c.getInt(10);
+        return e;
+    }
+
+    private String escapeLike(String s) {
+        if (s == null) return "";
+        return s.replace("\", "\\").replace("%", "\%").replace("_", "\_");
+    }
+
+    public List<String> getAllTags() {
+        ensureFtsChecked();
+        List<String> all = new ArrayList<>();
+        try {
+            Cursor c = getReadableDatabase().query(
+                    "entries",
+                    new String[]{"tags"},
+                    "tags IS NOT NULL AND tags != ''",
+                    null, null, null, null
+            );
+            try {
+                while (c.moveToNext()) {
+                    String tags = c.getString(0);
+                    if (tags == null) continue;
+                    for (String t : tags.split(",")) {
+                        String trimmed = t.trim();
+                        if (!trimmed.isEmpty() && !all.contains(trimmed)) {
+                            all.add(trimmed);
+                        }
+                    }
+                }
+            } finally {
+                c.close();
+            }
+        } catch (Exception ignored) {
         }
         return all;
     }
 
-    /**
-     * 返回 {total, ok, notOk}。
-     */
     public int[] countStats() {
-        int total = 0, ok = 0, notOk = 0;
-        Cursor c = getReadableDatabase().rawQuery(
-                "SELECT status, COUNT(*) FROM entries GROUP BY status", null
-        );
+        ensureFtsChecked();
+        int total = 0, ok = 0, notOk = 0, notIndexed = 0;
         try {
-            while (c.moveToNext()) {
-                String status = c.getString(0);
-                int count = c.getInt(1);
-                total += count;
-                if ("ok".equals(status)) ok += count;
-                else notOk += count;
+            Cursor c = getReadableDatabase().rawQuery(
+                    "SELECT status, content_indexed, COUNT(*) FROM entries GROUP BY status, content_indexed",
+                    null
+            );
+            try {
+                while (c.moveToNext()) {
+                    String status = c.getString(0);
+                    int contentIndexed = c.getInt(1);
+                    int count = c.getInt(2);
+                    total += count;
+                    if ("ok".equals(status)) {
+                        ok += count;
+                        if (contentIndexed == 0 || !ftsAvailable) {
+                            notIndexed += count;
+                        }
+                    } else {
+                        notOk += count;
+                    }
+                }
+            } finally {
+                c.close();
             }
-        } finally {
-            c.close();
+        } catch (Exception ignored) {
         }
-        return new int[]{total, ok, notOk};
+        return new int[]{total, ok, notOk, notIndexed};
     }
 
     private String buildFtsQuery(String query) {
         if (TextUtils.isEmpty(query)) return null;
-        String[] terms = query.trim().split("\\s+");
+        String[] terms = query.trim().split("\s+");
         StringBuilder sb = new StringBuilder();
         for (String term : terms) {
             if (term.isEmpty()) continue;
             if (sb.length() > 0) sb.append(" AND ");
-            sb.append("\"").append(term.replace("\"", "\"\"")).append("\"");
+            sb.append(""").append(term.replace(""", """")).append(""");
         }
         return sb.length() > 0 ? sb.toString() : null;
     }
