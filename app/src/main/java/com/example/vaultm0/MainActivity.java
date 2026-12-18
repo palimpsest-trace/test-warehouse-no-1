@@ -283,6 +283,17 @@ public class MainActivity extends Activity {
                 onEntryClicked(entry);
             }
         });
+
+        listView.setOnItemLongClickListener(
+                (parent, view, position, id) -> {
+                    VaultDb.Entry entry =
+                            adapter.getItem(position);
+                    if (entry != null) {
+                        entryDialog(entry);
+                    }
+                    return true;
+                }
+        );
     }
 
     private File publicVault() {
@@ -767,7 +778,18 @@ public class MainActivity extends Activity {
             );
             return;
         }
-        entryDialog(entry);
+        openPreview(entry);
+    }
+
+    private void openPreview(VaultDb.Entry entry) {
+        Intent i = new Intent(this, PreviewActivity.class);
+        i.putExtra("entry_id", entry.id);
+        i.putExtra("rel_path", entry.relPath);
+        i.putExtra("display_name", entry.displayName);
+        i.putExtra("status", entry.status);
+        i.putExtra("mode", currentMode());
+        i.putExtra("saf_uri", prefs.getString(PREF_SAF, ""));
+        startActivity(i);
     }
 
     private DocumentFile resolveSafTree() {
@@ -1729,4 +1751,4 @@ public class MainActivity extends Activity {
                 .show();
     }
 }
-// CHECKSUM: 1039-32741
+// CHECKSUM: 1060-33450
